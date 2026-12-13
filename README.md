@@ -1,13 +1,14 @@
-# Slide Thuyết Trình Tương Tác: Thuật Toán Tìm Đường Đi Ngắn Nhất (DSA)
+# Slide thuyết trình DSA — Các thuật toán tìm đường đi ngắn nhất
 
-Bộ 28 slide HTML5 tương tác trình chiếu trực tiếp trên trình duyệt (tỷ lệ 16:9, chạy offline/online):
-- Lý thuyết & chứng minh trực quan cho 6 thuật toán: **DFS, BFS, Dijkstra, Bellman-Ford, Topological Sort + DP, A\***.
-- Demo từng bước song song **Mã giả tiếng Việt / Code Python** (highlight theo dòng) và trạng thái **Stack / Queue / Min-Heap / mảng `distTo, parent`**.
-- **Arena Mê cung (Slide 23)** chạy đua đồng thời các thuật toán trên 4 loại bản đồ (gồm cả lưới DAG 1 chiều chạy đủ 6 thuật toán).
-- **Bài toán ứng dụng:** LeetCode 1928 (trace tương tác) và 2 phụ lục đề thi cuối kỳ.
+- **Xem slide trực tuyến (GitHub Pages):** https://quanbinabc-ui.github.io/slide-thuyet-trinh-DSA/
+- **File slide chính:** index.html (72 slide, tích hợp demo tương tác, mê cung 6 thuật toán và 3 bài ứng dụng)
 
-## Phím tắt trình chiếu
-- `←` / `→`: Chuyển slide
-- `M`: Mở mục lục chọn nhanh 28 slide
-- `S`: Bật / tắt Speaker Notes
-- `F`: Toàn màn hình
+## Phím tắt khi trình chiếu
+- ← / → hoặc Space: chuyển slide (trong slide Demo: đi từng bước / chạy tự động)
+- PgUp / PgDn: chuyển slide ngay cả khi đang ở slide Demo
+- G: lưới tổng quan tất cả các slide
+- M: mục lục nhanh
+- N: bật/tắt ghi chú thuyết trình (Speaker Notes)
+- K: bảng ký hiệu & quy ước độ phức tạp
+- F: toàn màn hình
+- T: đồng hồ đếm giờ thuyết trình
