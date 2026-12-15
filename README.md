@@ -1,7 +1,7 @@
 # Slide thuyết trình DSA — Các thuật toán tìm đường đi ngắn nhất
 
 - **Xem slide trực tuyến (GitHub Pages):** https://quanbinabc-ui.github.io/slide-thuyet-trinh-DSA/
-- **File slide chính:** index.html (72 slide, tích hợp demo tương tác, mê cung 6 thuật toán và 3 bài ứng dụng)
+- **File slide chính:** index.html (73 slide, tích hợp demo tương tác, mê cung 6 thuật toán và 3 bài ứng dụng)
 
 ## Phím tắt khi trình chiếu
 - ← / → hoặc Space: chuyển slide (trong slide Demo: đi từng bước / chạy tự động)

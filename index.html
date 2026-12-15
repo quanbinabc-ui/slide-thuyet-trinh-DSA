@@ -1345,7 +1345,7 @@ svg.graph { width: 100%; height: 100%; display: block; }
       snap([23, 24], 'Vòng kiểm tra không có cạnh nào cải thiện được. distTo[' + target + '] = ∞: không có đường đi.', { tag: 'final' });
     } else {
       path = SP.truyVet(parent, start, target);
-      snap([23, 25, 26], 'Không có chu trình âm. distTo[' + target + '] = ' + dist[target] + '. TruyVet: ' + path.join(' → ') + ' (tổng trọng số ' + dist[target] + ').', { tag: 'final', path });
+      snap([23, 25, 26], 'Không phát hiện chu trình âm đi tới được từ nguồn. distTo[' + target + '] = ' + dist[target] + '. TruyVet: ' + path.join(' → ') + ' (tổng trọng số ' + dist[target] + ').', { tag: 'final', path });
     }
     return { frames, result: { dist, parent, path, negCycle, counters: c, changedRounds, order: E.map((e) => e.u + e.v) } };
   }
@@ -1649,16 +1649,37 @@ svg.graph { width: 100%; height: 100%; display: block; }
 
   /* h "quá cao" (minh hoạ vi phạm admissible): B, C, D bị đẩy lên 20 để A* bỏ qua đường tốt */
   const H_OVER = { A: 6, B: 20, C: 20, D: 20, E: 1, F: 0 };
-  function hOf(graph, mode) {
+  /* khoảng cách ngắn nhất thật từ mọi đỉnh tới target (đồ thị vô hướng): dùng làm h khi đích khác đích mặc định */
+  function distToTarget(graph, target) {
+    const d = {}; graph.ids.forEach((i) => (d[i] = Infinity));
+    d[target] = 0;
+    const seen = {};
+    for (let n = 0; n < graph.ids.length; n++) {
+      let u = null;
+      graph.ids.forEach((i) => { if (!seen[i] && d[i] < Infinity && (u === null || d[i] < d[u])) u = i; });
+      if (u === null) break;
+      seen[u] = true;
+      graph.adj[u].forEach(({ to, w }) => { if (d[u] + w < d[to]) d[to] = d[u] + w; });
+    }
+    graph.ids.forEach((i) => { if (d[i] === Infinity) d[i] = 0; });
+    return d;
+  }
+  function hOf(graph, mode, target) {
     if (mode === 'zero') { const h = {}; graph.ids.forEach((i) => (h[i] = 0)); return h; }
-    if (mode === 'over') return H_OVER;
-    return graph.h;
+    const own = !target || target === graph.target;
+    if (mode === 'over') {
+      if (own) return H_OVER;
+      const d = distToTarget(graph, target), h = {};
+      graph.ids.forEach((i) => (h[i] = i === target ? 0 : d[i] * 3));
+      return h;
+    }
+    return own ? graph.h : distToTarget(graph, target);
   }
 
   function run(graph, start, target, opts) {
     opts = opts || {};
     const ids = graph.ids, F = SP.fmt;
-    const H = hOf(graph, opts.h);
+    const H = hOf(graph, opts.h, target);
     const frames = [];
     const dist = {}, parent = {}, done = {};
     ids.forEach((id) => { dist[id] = Infinity; parent[id] = -1; done[id] = false; });
@@ -1771,6 +1792,7 @@ svg.graph { width: 100%; height: 100%; display: block; }
       { key: 'done', label: 'done' }
     ],
     tagKey: 'f',
+    orderByEnds: true,
     counters: [
       { key: 'expanded', label: 'Đỉnh đã chốt' },
       { key: 'edgeChecks', label: 'Lần xét cạnh' },
@@ -1779,7 +1801,7 @@ svg.graph { width: 100%; height: 100%; display: block; }
       { key: 'stale', label: 'Bản ghi cũ' },
       { key: 'maxStruct', label: 'Cỡ PQ lớn nhất' }
     ],
-    options: [{ key: 'h', label: 'Heuristic', choices: [['on', 'h có la bàn'], ['zero', 'h = 0 (= Dijkstra)'], ['over', 'h quá cao (sai)']] }],
+    options: [{ key: 'h', label: 'Heuristic', choices: [['on', 'h có la bàn'], ['zero', 'h = 0 (= Dijkstra)'], ['over', 'h đánh giá quá cao']] }],
     graphKey: 'GRAPH1',
     javaKey: 'aStar'
   });
@@ -1901,7 +1923,7 @@ svg.graph { width: 100%; height: 100%; display: block; }
       snap(12, 'Lấy ra ' + taken + ': trạng thái có cost nhỏ nhất.', { current: String(e.u), tag: 'extract', extracted: { cost: e.cost, u: e.u, time: e.time }, structure: { label, items: items(), taken } });
       if (e.u === n - 1) {
         answer = e.cost; answerPath = e.path.map(String);
-        snap([14, 15], 'u = ' + e.u + ' là đích: cost ' + e.cost + ' là nhỏ nhất hợp lệ (min-heap lấy cost tăng dần). Dừng ngay, trả về ' + e.cost + '.', { current: String(e.u), tag: 'stop', path: answerPath });
+        snap([14, 15], 'u = ' + e.u + ' là đích: cost ' + e.cost + ' là nhỏ nhất hợp lệ (min-heap lấy cost không giảm). Dừng ngay, trả về ' + e.cost + '.', { current: String(e.u), tag: 'stop', path: answerPath });
         break;
       }
       if (e.time < minTime[e.u]) {
@@ -1919,7 +1941,7 @@ svg.graph { width: 100%; height: 100%; display: block; }
         }
       } else {
         c.pruned++;
-        snap([23, 24], '[Thao tác 2] Cắt nhánh: time = ' + e.time + ' ≥ min_time[' + e.u + '] = ' + minTime[e.u] + '. Trạng thái này vừa đắt hơn (hoặc bằng) vừa không nhanh hơn: loại.', { tag: 'prune', stale: true });
+        snap([23, 24], '[Thao tác 2] Cắt nhánh: time = ' + e.time + ' ≥ min_time[' + e.u + '] = ' + minTime[e.u] + '. Trạng thái này có chi phí và thời gian đều không nhỏ hơn trạng thái đã mở rộng trước đó: loại.', { tag: 'prune', stale: true });
       }
     }
     if (answer < 0) snap(26, 'pq rỗng mà chưa tới đích: không có đường nào đi kịp ' + maxTime + '. Trả về -1.', { tag: 'final' });
@@ -2182,9 +2204,11 @@ svg.graph { width: 100%; height: 100%; display: block; }
         path: f.path, tags, start: this.start, target: this.target
       });
       // bảng trạng thái
-      let t = '<tr><th class="rl"></th>' + this.graph.ids.map((id) => '<th' + (f.current === id ? ' class="cur"' : '') + '>' + id + '</th>').join('') + '</tr>';
+      let cols = this.graph.ids;
+      if (a.orderByEnds && this.target !== '#') cols = [this.start].concat(cols.filter((id) => id !== this.start && id !== this.target), this.start === this.target ? [] : [this.target]);
+      let t = '<tr><th class="rl"></th>' + cols.map((id) => '<th' + (f.current === id ? ' class="cur"' : '') + '>' + id + '</th>').join('') + '</tr>';
       a.arrays.forEach((ar) => {
-        t += '<tr><th class="rl">' + ar.label + '</th>' + this.graph.ids.map((id) => {
+        t += '<tr><th class="rl">' + ar.label + '</th>' + cols.map((id) => {
           const v = f.arrays[ar.key][id];
           const chg = prev && prev.arrays[ar.key][id] !== v;
           return '<td' + (chg ? ' class="chg"' : '') + '>' + esc(v) + '</td>';
@@ -2317,7 +2341,7 @@ svg.graph { width: 100%; height: 100%; display: block; }
         space: ['O(V)', 'marked, parent, idx: mỗi mảng ≤ V phần tử. Stack: mỗi đỉnh vào tối đa một lần (nhờ marked) → ≤ V.'],
         live: '<b>Đếm trên demo (A → F):</b> ' + c.edgeChecks + ' lần xét cạnh (≤ 2E = 18) · ' + c.pushes + ' lần đi sâu · ' + c.pops + ' lần quay lui · stack tối đa ' + c.maxStruct + '.<br>DFS ra <b>' + r.path.join(' → ') + '</b>: ' + (r.path.length - 1) + ' cạnh, tổng <b>' + r.cost + '</b> (BFS: ' + (b.path.length - 1) + ' cạnh).',
         pros: ['Cài đặt đơn giản bằng stack hoặc đệ quy', 'Không dùng trọng số: chạy trên mọi loại đồ thị', 'Hợp để kiểm tra liên thông, phát hiện chu trình, topo sort, backtracking'],
-        cons: ['<b>Không đảm bảo</b> đường tối ưu: bỏ qua trọng số', 'Phụ thuộc mạnh vào thứ tự duyệt', 'Đệ quy: độ sâu tới O(V) có thể tràn ngăn xếp'],
+        cons: ['<b>Không đảm bảo</b> đường tối ưu: bỏ qua trọng số', 'Phụ thuộc mạnh vào thứ tự duyệt', 'Bản đệ quy: độ sâu tới O(V) có thể tràn ngăn xếp (bản stack tường minh không bị)'],
         limit: 'đường chạm đích đầu tiên chưa phải ngắn nhất', improve: 'thay stack (LIFO) bằng hàng đợi (FIFO), duyệt theo lớp', next: 'bfs'
       });
     }
@@ -2393,7 +2417,7 @@ svg.graph { width: 100%; height: 100%; display: block; }
 
   bfs.complexity = {
     id: 'bfs-complexity', stop: 1, chip: 'BFS', title: 'BFS: độ phức tạp, ưu và nhược điểm',
-    notes: 'Giả định: danh sách kề, hàng đợi (O(1) mỗi thao tác), có dừng sớm.\n\nTốt nhất Θ(V): đích là đỉnh kề trực tiếp của start, chỉ mở rộng start rồi dừng, nên phần tốn nhất là khởi tạo mảng. Trung bình phụ thuộc dữ liệu: đích càng xa start thì phải duyệt càng nhiều lớp. Xấu nhất Θ(V+E): đích ở lớp xa nhất hoặc không tới được; mỗi đỉnh vào hàng đợi một lần (O(V)), mỗi đỉnh được mở rộng một lần nên mỗi cạnh được xét một lần (O(E)). Không gian O(V): distTo, parent mỗi mảng V phần tử; hàng đợi Q mỗi đỉnh vào tối đa một lần nên tối đa V.\n\nNhược điểm bộ nhớ: phải lưu cả lớp biên (frontier), tốn O(V) bộ nhớ trên đồ thị tường minh và O(b^d) trên cây tìm kiếm (b là hệ số phân nhánh, d là độ sâu nghiệm), tăng theo hàm mũ khi d lớn.\n\n[Lời dẫn chuyển tiếp sang Dijkstra] BFS chỉ đúng khi mọi cạnh có cùng chi phí, vì khi đó số cạnh tỉ lệ thuận với tổng chi phí. Khi trọng số khác nhau, tính chất này mất đi, nên đường ít cạnh nhất chưa chắc là đường có tổng trọng số nhỏ nhất. Vì vậy cần đổi tiêu chí chọn đỉnh: ưu tiên đỉnh có tổng trọng số tích lũy nhỏ nhất, tức thay hàng đợi FIFO bằng hàng đợi ưu tiên. Cách chốt đỉnh tham lam theo tiêu chí đó chính là thuật toán Dijkstra.',
+    notes: 'Giả định: danh sách kề, hàng đợi (O(1) mỗi thao tác), có dừng sớm.\n\nTốt nhất Θ(V): đích là đỉnh kề trực tiếp của start, chỉ mở rộng start rồi dừng, nên phần tốn nhất là khởi tạo mảng. Trung bình phụ thuộc dữ liệu: đích càng xa start thì phải duyệt càng nhiều lớp. Xấu nhất Θ(V+E): đích ở lớp xa nhất hoặc không tới được; mỗi đỉnh vào hàng đợi một lần (O(V)), mỗi đỉnh được mở rộng một lần nên mỗi cạnh được xét một lần (O(E)). Không gian O(V): distTo, parent mỗi mảng V phần tử; hàng đợi Q mỗi đỉnh vào tối đa một lần nên tối đa V.\n\nNhược điểm bộ nhớ: phải lưu cả lớp biên (frontier), tốn tới O(V) bộ nhớ khi một lớp đỉnh rất lớn.\n\n[Lời dẫn chuyển tiếp sang Dijkstra] BFS chỉ đúng khi mọi cạnh có cùng chi phí, vì khi đó số cạnh tỉ lệ thuận với tổng chi phí. Khi trọng số khác nhau, tính chất này mất đi, nên đường ít cạnh nhất chưa chắc là đường có tổng trọng số nhỏ nhất. Vì vậy cần đổi tiêu chí chọn đỉnh: ưu tiên đỉnh có tổng trọng số tích lũy nhỏ nhất, tức thay hàng đợi FIFO bằng hàng đợi ưu tiên. Cách chốt đỉnh tham lam theo tiêu chí đó chính là thuật toán Dijkstra.',
     render(body) {
       const b = SP.algos.bfs.run(G1, 'A', 'F').result, d = SP.algos.dijkstra.run(G1, 'A', 'F').result, c = b.counters;
       body.innerHTML = mergedSlide({
@@ -2405,8 +2429,8 @@ svg.graph { width: 100%; height: 100%; display: block; }
         ],
         space: ['O(V)', 'distTo, parent: mỗi mảng V phần tử. Hàng đợi Q: mỗi đỉnh vào tối đa một lần → ≤ V.'],
         live: '<b>Đếm trên demo (A → F):</b> ' + c.expanded + ' đỉnh mở rộng · ' + c.edgeChecks + ' lần xét cạnh · Q tối đa ' + c.maxStruct + '.<br>BFS ra <b>' + b.path.join(' → ') + '</b>: ' + (b.path.length - 1) + ' cạnh nhưng tổng <b>' + b.cost + '</b>; Dijkstra: ' + (d.path.length - 1) + ' cạnh, tổng <b>' + d.dist.F + '</b>.',
-        pros: ['<b>Tối ưu số bước:</b> ít cạnh nhất khi đồ thị không trọng số hoặc trọng số bằng nhau'],
-        cons: ['<b>Không tối ưu tổng chi phí</b> khi trọng số khác nhau: so số cạnh, không so trọng số', 'Tốn bộ nhớ: phải lưu cả lớp biên, O(b^d) trên cây tìm kiếm'],
+        pros: ['<b>Tối ưu số bước:</b> luôn ít cạnh nhất; tối ưu tổng trọng số nếu mọi cạnh có cùng trọng số không âm'],
+        cons: ['<b>Không tối ưu tổng chi phí</b> khi trọng số khác nhau: so số cạnh, không so trọng số', 'Tốn bộ nhớ: phải lưu đồng thời cả một lớp đỉnh trong hàng đợi'],
         limit: 'ít cạnh nhất ≠ tổng trọng số nhỏ nhất', improve: 'chọn đỉnh có tổng trọng số tích lũy nhỏ nhất (hàng đợi ưu tiên)', next: 'dijkstra'
       });
     }
@@ -2444,7 +2468,7 @@ svg.graph { width: 100%; height: 100%; display: block; }
         '<div class="lead" style="margin-bottom:18px">Không chốt đỉnh. <b>Nới lỏng mọi cạnh</b>, lặp lại cho đến khi khoảng cách hội tụ.</div>' +
         opCard('①', 'Relax mọi cạnh (1 vòng)', 'duyệt từng cạnh u → v: nếu đi qua u ngắn hơn thì ghi lại khoảng cách mới và “v đến từ u”', A.bellman.color) +
         opCard('②', 'Lặp V − 1 vòng', 'dừng sớm nếu một vòng không đổi gì', A.bellman.color) +
-        opCard('③', 'Vòng thứ V: kiểm tra', 'vẫn còn cạnh cải thiện được ⇒ có <b>chu trình âm</b>', A.bellman.color) +
+        opCard('③', 'Vòng thứ V: kiểm tra', 'vẫn còn cạnh cải thiện được ⇒ có <b>chu trình âm đi tới được từ nguồn</b>', A.bellman.color) +
         '<div class="card" style="background:#FFF3D6;border-color:#E9C46A"><b>Vì sao V − 1?</b> Đường ngắn nhất không có chu trình thì có tối đa V − 1 cạnh.</div></div>' +
         '<div><div class="muted" style="font-weight:700;font-size:24px;margin-bottom:4px">ĐỒ THỊ 2 (CÓ HƯỚNG, CẠNH ÂM) · SỐ TRÊN ĐỈNH = distTo CUỐI CÙNG</div>' +
         '<div class="gbox" style="height:620px"><svg class="graph"></svg></div>' +
@@ -2533,7 +2557,7 @@ svg.graph { width: 100%; height: 100%; display: block; }
         '<tr><td>Tốt nhất</td><td class="bigO">Θ(V+E)</td><td>Khoảng cách ổn định sau 1–2 vòng nên dừng sớm. Vẫn tốn Θ(V) khởi tạo và O(E) cho quét E cạnh 1–2 vòng.</td></tr>' +
         '<tr><td>Trung bình</td><td>Phụ thuộc dữ liệu</td><td>Tùy số vòng cần để khoảng cách ổn định, thường nhỏ hơn V − 1.</td></tr>' +
         '<tr><td>Xấu nhất</td><td class="bigO">O(VE)</td><td>Cần gần V − 1 vòng (ví dụ quét các cạnh của một chuỗi theo thứ tự ngược), mỗi vòng quét E cạnh.</td></tr></table>' +
-        '<div class="callout">Vì sao O(VE)? Vòng ngoài tối đa V − 1 lần, mỗi lần duyệt E cạnh, mỗi cạnh O(1): O(V + (V − 1)E) = O(VE). Không dừng sớm thì luôn quét đủ V − 1 vòng.</div>' +
+        '<div class="callout">Vì sao O(VE)? Vòng ngoài tối đa V − 1 lần, mỗi lần duyệt E cạnh, mỗi cạnh O(1): O(V + (V − 1)E) = O(VE) (với V ≥ 2, E ≥ 1; nếu E = 0 vẫn tốn Θ(V) khởi tạo). Không dừng sớm thì luôn quét đủ V − 1 vòng.</div>' +
         '<table class="t" style="margin-top:14px"><tr><th>Không gian</th><th class="bigO" style="font-size:26px">O(V)</th><th style="font-weight:600;font-size:24px">distTo, parent: mỗi mảng V phần tử</th></tr></table></div>' +
         '<div class="card"><div class="h3">Đếm trên demo (đồ thị 2, A → F)</div><div class="muted" style="font-size:24px">V = ' + V + ', E = ' + E + ' · tối đa V − 1 = ' + (V - 1) + ' vòng</div>' +
         '<table class="t" style="margin-top:12px;font-size:24px"><tr><th></th><th>Vòng</th><th>Xét cạnh</th><th>Relax</th></tr>' + line('Thứ tự gốc', ro) + line('Đảo ngược', rr) + '</table>' +
@@ -2548,12 +2572,12 @@ svg.graph { width: 100%; height: 100%; display: block; }
     render(body) {
       body.innerHTML = '<div class="pm"><div class="card pro"><h2 class="h2">Ưu điểm</h2><ul>' +
         '<li><b>Xử lý trọng số âm:</b> không có bước “chốt” nên không cần trọng số không âm</li>' +
-        '<li>Phát hiện được <b>chu trình âm</b></li>' +
+        '<li>Phát hiện được <b>chu trình âm đi tới được từ nguồn</b></li>' +
         '<li>Đơn giản: chỉ cần danh sách cạnh, hai mảng distTo và parent</li></ul></div>' +
         '<div class="card con"><h2 class="h2">Nhược điểm</h2><ul>' +
         '<li><b>Độ phức tạp cao:</b> xấu nhất O(VE)</li>' +
         '<li>Quét lại mọi cạnh mỗi vòng, kể cả cạnh đã ổn định</li>' +
-        '<li>Có chu trình âm: không có đường ngắn nhất, chỉ báo được là có</li></ul></div></div>' +
+        '<li>Chu trình âm đi tới được từ nguồn và dẫn tới đích: không có đường ngắn nhất, chỉ báo được là có</li></ul></div></div>' +
         '<div class="banner"><span>Hạn chế: quét lại mọi cạnh, O(VE)</span><span class="arrow">→</span><span>cải tiến: nếu là DAG, xử lý theo thứ tự topo để mỗi cạnh chỉ một lần</span><span class="arrow">→</span><span class="chip" style="--c:' + A.topodp.color + '">Topo + DP</span></div>' +
         '<div class="card" style="margin-top:22px;padding:18px 30px;font-size:28px"><b>Tóm lại:</b> Dijkstra nhanh nhưng cần cạnh không âm; Bellman-Ford chấp nhận cạnh âm nhưng chậm hơn: O((V+E) log V) so với O(VE).</div>';
     }
@@ -2800,7 +2824,7 @@ svg.graph { width: 100%; height: 100%; display: block; }
         '<div class="live" style="margin:0 0 14px"><span class="p"><b>g</b>: đã đi</span><span class="p"><b>h</b>: ước lượng còn lại</span><span class="p"><b>f = g + h</b></span></div>' +
         opCard('①', 'Chọn và chốt', 'đỉnh u chưa chốt có <b>f nhỏ nhất</b>', A.astar.color) +
         opCard('②', 'Cập nhật (relax)', 'so sánh trên <b>g</b>; chèn v vào PQ với khóa <b>f mới</b>', A.astar.color) +
-        '<div class="card" style="background:#FFF3D6;border-color:#E9C46A"><b>⚠ Điều kiện:</b> trọng số <b>≥ 0</b>; h admissible + consistent. Dừng ngay khi <b>đích</b> được chốt.</div></div>' +
+        '<div class="card" style="background:#FFF3D6;border-color:#E9C46A"><b>⚠ Điều kiện:</b> trọng số <b>≥ 0</b>; h consistent và h(đích) = 0 (⇒ admissible), bản không mở lại đỉnh đã chốt. Dừng ngay khi <b>đích</b> được chốt.</div></div>' +
         '<div><div class="muted" style="font-weight:700;font-size:24px;margin-bottom:4px">VÌ SAO CHỐT ĐỈNH u LÀ CHẮC CHẮN?</div>' + whyFigure() +
         '<div class="card" style="margin-top:8px;padding:10px 22px;border-left:8px solid var(--st-done)">Đường đang có tới u: S → A → u có f(u) = 5 + 3 = <b>8</b></div>' +
         '<div class="card" style="margin-top:8px;padding:10px 22px;border-left:8px solid var(--ink-3)">Đường vòng qua X: f(X) = 11 và f không giảm ⇒ f(u mới) ≥ 11 &gt; 8: <b>không thể tốt hơn</b></div></div></div>';
@@ -2809,7 +2833,7 @@ svg.graph { width: 100%; height: 100%; display: block; }
 
   as.heuristic = {
     id: 'astar-heuristic', stop: 5, chip: 'A*', title: 'A*: hàm heuristic h(v)',
-    notes: 'Hàm h(v) ước lượng quãng đường còn lại từ v tới target: thành phần mới so với Dijkstra, do người cài đặt chọn tùy bài toán (với bản đồ thường dùng khoảng cách đường chim bay). Muốn tìm được đường tối ưu, h phải thỏa hai điều kiện:\n\n(1) Admissible (chấp nhận được): h(v) không bao giờ lớn hơn chi phí thật còn lại từ v tới target.\n(2) Consistent (nhất quán): với mỗi cạnh u → v thì h(u) ≤ w(u, v) + h(v). Điều này giúp mỗi đỉnh chỉ cần chốt một lần. Nếu vi phạm: một đỉnh đã chốt có thể về sau tìm được g nhỏ hơn; nếu vẫn dùng done[] để bỏ qua vĩnh viễn đỉnh đã chốt thì đường trả về có thể không tối ưu. (Nhất quán + h(đích) = 0 thì kéo theo admissible.)\n\nBảng bên trái kiểm tra điều kiện nhất quán cho cả hai chiều của cả 9 cạnh trên đồ thị 1 (h: A6 B5 C4 D3 E5 F0), đều thỏa. Hai trường hợp suy biến: h = 0 thì A* thành Dijkstra; h quá cao thì mất tối ưu. Trong demo A* có thể chọn “Heuristic: h = 0” hoặc “h quá cao (sai)” để xem trực tiếp: với h quá cao, A* chốt F quá sớm và trả A → E → F có tổng 13 thay vì 8.',
+    notes: 'Hàm h(v) ước lượng quãng đường còn lại từ v tới target: thành phần mới so với Dijkstra, do người cài đặt chọn tùy bài toán (với bản đồ thường dùng khoảng cách đường chim bay). Với phiên bản A* không mở lại đỉnh đã chốt, tính nhất quán và h(đích) = 0 là điều kiện đủ bảo đảm tối ưu. Hai tính chất cần phân biệt:\n\n(1) Admissible (chấp nhận được): h(v) không bao giờ lớn hơn chi phí thật còn lại từ v tới target.\n(2) Consistent (nhất quán): với mỗi cạnh u → v thì h(u) ≤ w(u, v) + h(v). Điều này giúp mỗi đỉnh chỉ cần chốt một lần. Nếu vi phạm: một đỉnh đã chốt có thể về sau tìm được g nhỏ hơn; nếu vẫn dùng done[] để bỏ qua vĩnh viễn đỉnh đã chốt thì đường trả về có thể không tối ưu. (Nhất quán + h(đích) = 0 thì kéo theo admissible: cộng bất đẳng thức consistent dọc đường ngắn nhất u → … → t được h(u) ≤ w₁ + w₂ + … + h(t) = d*(u, t).)\n\nBảng bên trái kiểm tra điều kiện nhất quán cho cả hai chiều của cả 9 cạnh trên đồ thị 1 (h: A6 B5 C4 D3 E5 F0), đều thỏa. Hai trường hợp suy biến: h = 0 thì A* thành Dijkstra; h đánh giá quá cao thì không còn bảo đảm tối ưu. Trong demo A* có thể chọn “Heuristic: h = 0” hoặc “h đánh giá quá cao” để xem trực tiếp: với h quá cao, A* chốt F quá sớm và trả A → E → F có tổng 13 thay vì 8.',
     render(body) {
       const rows = G1.edges.map((e) => {
         const f = (u, v) => { const l = G1.h[u], r = e.w + G1.h[v]; return '<td class="mono">h(' + u + ')=' + l + ' ≤ ' + e.w + '+' + G1.h[v] + '=' + r + ' <span style="color:var(--st-done);font-weight:800">' + (l <= r ? '✓' : '✗') + '</span></td>'; };
@@ -2817,7 +2841,7 @@ svg.graph { width: 100%; height: 100%; display: block; }
       }).join('');
       const good = SP.algos.astar.run(G1, 'A', 'F').result, bad = SP.algos.astar.run(G1, 'A', 'F', { h: 'over' }).result, zero = SP.algos.astar.run(G1, 'A', 'F', { h: 'zero' }).result;
       body.innerHTML = '<div class="crit" style="grid-template-columns:1fr 760px;gap:30px"><div>' +
-        '<div class="live" style="margin:0 0 10px"><span class="p"><b>admissible</b>: h(v) ≤ chi phí thật còn lại</span><span class="p"><b>consistent</b>: h(u) ≤ w(u,v) + h(v)</span></div>' +
+        '<div class="live" style="margin:0 0 10px"><span class="p"><b>admissible</b>: h(v) ≤ chi phí thật còn lại</span><span class="p"><b>consistent</b>: h(u) ≤ w(u,v) + h(v)</span><span class="p"><b>đích</b>: h(t) = 0</span></div>' +
         '<table class="t" style="font-size:22px"><tr><th>Cạnh</th><th>Chiều u → v</th><th>Chiều v → u</th></tr>' + rows + '</table></div>' +
         '<div><div class="muted" style="font-weight:700;font-size:24px;margin-bottom:4px">h(v) = ƯỚC LƯỢNG CÒN LẠI TỚI F</div><div class="gbox" style="height:430px"><svg class="graph"></svg></div>' +
         '<div class="card" style="margin-top:10px;padding:10px 20px;font-size:25px;line-height:1.35"><div><b>h đúng:</b> chốt ' + good.counters.expanded + ' đỉnh (' + good.expandOrder.join(' ') + '), tổng <b>' + good.dist.F + '</b> ✓</div>' +
@@ -2857,7 +2881,7 @@ svg.graph { width: 100%; height: 100%; display: block; }
 
   as.complexity = {
     id: 'astar-complexity', stop: 5, chip: 'A*', title: 'A*: độ phức tạp',
-    notes: 'Giả định: danh sách kề; Binary Min Heap (mỗi thao tác O(log V)); có dừng sớm khi đích được chốt; h nhất quán (consistent) và tính trong O(1).\n\nTốt nhất Θ(V): target là đỉnh kề duy nhất của start: chốt start, chèn đích vào heap, lấy ra và dừng; phần tốn nhất là khởi tạo mảng (các dòng khởi tạo distTo, parent, done luôn gán V phần tử). Trung bình: tùy đồ thị, vị trí đích và chất lượng heuristic; không vượt quá O((V+E) log V). Xấu nhất O((V+E) log V): h ít hữu ích (ví dụ h = 0, A* thành Dijkstra) nên phải chốt gần hết đồ thị; gần E lần cập nhật thành công nên heap chứa nhiều bản ghi.\n\nVì sao xấu nhất là O((V+E) log V): A* có cấu trúc giống hệt Dijkstra, chỉ khác khóa heap là f = g + h thay cho g và có thêm lời gọi h(v) tốn O(1). Mỗi cạnh vẫn gây tối đa một lần chèn nên heap có tối đa E + 1 bản ghi, mỗi thao tác O(log V): khởi tạo mảng O(V) + duyệt danh sách kề O(E) + thao tác heap (E + 1) × O(log V) + gọi h(v) tối đa E × O(1) = O((V+E) log V).\n\nKhông gian O(V + E): distTo, parent, done mỗi mảng V phần tử; PQ chứa cả bản ghi cũ, tối đa E + 1 bản ghi.\n\nBên phải: số đếm thật từ demo trên đồ thị 1, A → F: A* chốt 5 đỉnh, Dijkstra chốt 6. Với đồ thị nhỏ như thế này chênh lệch còn nhỏ; ở mê cung lớn sự khác biệt rõ hơn nhiều.',
+    notes: 'Giả định: danh sách kề; Binary Min Heap (mỗi thao tác O(log V)); có dừng sớm khi đích được chốt; h nhất quán (consistent) và tính trong O(1).\n\nTốt nhất Θ(V): target là đỉnh kề duy nhất của start: chốt start, chèn đích vào heap, lấy ra và dừng; phần tốn nhất là khởi tạo mảng (các dòng khởi tạo distTo, parent, done luôn gán V phần tử). Trung bình: tùy đồ thị, vị trí đích và chất lượng heuristic; không vượt quá O((V+E) log V). Xấu nhất O((V+E) log V): h ít hữu ích (ví dụ h = 0, A* thành Dijkstra) nên phải chốt gần hết đồ thị; gần E lần cập nhật thành công nên heap chứa nhiều bản ghi.\n\nVì sao xấu nhất là O((V+E) log V): A* có cấu trúc giống hệt Dijkstra, chỉ khác khóa heap là f = g + h thay cho g và có thêm lời gọi h(v) tốn O(1). Mỗi cạnh vẫn gây tối đa một lần chèn nên heap có tối đa E + 1 bản ghi, mỗi thao tác O(log(E+2)) = O(log V) trên đồ thị đơn với V ≥ 2: khởi tạo mảng O(V) + duyệt danh sách kề O(E) + thao tác heap (E + 1) × O(log V) + gọi h(v) tối đa E × O(1) = O((V+E) log V).\n\nKhông gian O(V + E): distTo, parent, done mỗi mảng V phần tử; PQ chứa cả bản ghi cũ, tối đa E + 1 bản ghi.\n\nBên phải: số đếm thật từ demo trên đồ thị 1, A → F: A* chốt 5 đỉnh, Dijkstra chốt 6. Với đồ thị nhỏ như thế này chênh lệch còn nhỏ; ở mê cung lớn sự khác biệt rõ hơn nhiều.',
     render(body) {
       const a = SP.algos.astar.run(G1, 'A', 'F').result.counters, d = SP.algos.dijkstra.run(G1, 'A', 'F').result.counters;
       const row = (n, k, lbl) => '<tr><td>' + lbl + '</td><td class="dc">' + a[k] + '</td><td class="dc">' + d[k] + '</td></tr>';
@@ -2868,24 +2892,24 @@ svg.graph { width: 100%; height: 100%; display: block; }
         '<tr><td>Trung bình</td><td>Phụ thuộc dữ liệu</td><td>Tùy đồ thị, vị trí đích và chất lượng heuristic; không vượt quá O((V+E) log V).</td></tr>' +
         '<tr><td>Xấu nhất</td><td class="bigO">O((V+E) log V)</td><td>h ít hữu ích (ví dụ h = 0: thành Dijkstra) nên phải chốt gần hết đồ thị.</td></tr></table>' +
         '<table class="t" style="margin-top:16px"><tr><th>Không gian</th><th class="bigO" style="font-size:26px">O(V + E)</th></tr>' +
-        '<tr><td colspan="2">distTo, parent, done: V phần tử mỗi mảng. PQ chứa cả bản ghi cũ: tối đa E + 1 → O(E).</td></tr></table></div>' +
+        '<tr><td colspan="2">distTo, parent, done: V phần tử mỗi mảng. PQ chứa cả bản ghi cũ: tối đa E + 1. Mỗi thao tác O(log(E+2)) = O(log V) trên đồ thị đơn (V ≥ 2).</td></tr></table></div>' +
         '<div class="card"><div class="h3">A* so với Dijkstra (đồ thị 1, A → F)</div>' +
         '<table class="t" style="margin-top:10px;font-size:24px"><tr><th></th><th style="color:' + A.astar.color + '">A*</th><th style="color:' + A.dijkstra.color + '">Dijkstra</th></tr>' +
         row(0, 'expanded', 'Đỉnh đã chốt') + row(0, 'edgeChecks', 'Lần xét cạnh') + row(0, 'relaxes', 'Lần relax') + row(0, 'inserts', 'PQ.insert') + row(0, 'stale', 'Bản ghi cũ') + '</table>' +
-        '<div class="callout" style="font-size:23px">A* không chốt <b>E</b> vì f(E) = 6 + 5 = 11 &gt; 8. Cùng đường ngắn nhất (tổng 8), ít việc hơn. Ở đồ thị lớn khoảng cách này tăng nhanh.</div></div></div>';
+        '<div class="callout" style="font-size:23px">A* không chốt <b>E</b> vì f(E) = 6 + 5 = 11 &gt; 8. Cùng đường ngắn nhất (tổng 8), ít việc hơn. Mức chênh lệch trên đồ thị lớn phụ thuộc vào heuristic và cấu trúc đồ thị.</div></div></div>';
     }
   };
 
   as.proscons = {
     id: 'astar-proscons', stop: 5, chip: 'A*', title: 'A*: ưu điểm, nhược điểm',
-    notes: 'Ưu điểm: (1) tìm kiếm có định hướng: định hướng vùng duyệt trực tiếp về phía đích thông qua hàm đánh giá f(n) = g(n) + h(n); (2) giảm mạnh số đỉnh mở rộng: với heuristic tốt, A* chốt ít đỉnh hơn Dijkstra nhiều, nên nhanh hơn trong thực tế, đặc biệt trên đồ thị lớn khi chỉ cần một đích; (3) đảm bảo tính tối ưu toàn cục: trả về đường đi ngắn nhất khi heuristic chấp nhận được (admissible: h(n) ≤ h*(n)) và nhất quán (consistent).\n\nNhược điểm: (1) phụ thuộc vào chất lượng heuristic: nếu h(n) = 0, A* thoái hóa thành Dijkstra; nếu h(n) ước lượng quá cao chi phí thực tế (overestimate) thì mất tính tối ưu; (2) chi phí bộ nhớ có thể cao: A* phải ghi nhớ cả các đỉnh đang chờ xét, các đỉnh đã xét xong, khoảng cách đã đi và đường đi để truy vết; khi không gian tìm kiếm lớn lượng thông tin này có thể tăng rất nhanh, nhiều khi trở thành điểm nghẽn trước cả thời gian chạy.\n\n[Lời dẫn chuyển tiếp sang bảng tổng kết] A* cho đường tối ưu với số đỉnh mở rộng thường ít hơn, nhưng hiệu quả phụ thuộc vào chất lượng heuristic và nó phải lưu nhiều đỉnh trong bộ nhớ. Mỗi hướng cải tiến đều là một đánh đổi giữa thời gian, bộ nhớ và độ chính xác. Như vậy mỗi thuật toán chỉ phù hợp với một lớp bài toán nhất định. Bảng tổng kết ở slide kế tiếp.',
+    notes: 'Ưu điểm: (1) tìm kiếm có định hướng: định hướng vùng duyệt trực tiếp về phía đích thông qua hàm đánh giá f(n) = g(n) + h(n); (2) giảm số đỉnh mở rộng: heuristic tốt có thể giúp A* chốt ít đỉnh hơn Dijkstra và tăng tốc tìm kiếm, tùy đồ thị và chi phí tính heuristic; (3) đảm bảo tính tối ưu toàn cục: trả về đường đi ngắn nhất với heuristic nhất quán (consistent) và h(đích) = 0, suy ra tính chấp nhận được (admissible: h(n) ≤ h*(n)).\n\nNhược điểm: (1) phụ thuộc vào chất lượng heuristic: nếu h(n) = 0, A* thoái hóa thành Dijkstra; nếu h(n) ước lượng quá cao chi phí thực tế (overestimate) thì không còn bảo đảm tính tối ưu; (2) chi phí bộ nhớ có thể cao: A* phải ghi nhớ cả các đỉnh đang chờ xét, các đỉnh đã xét xong, khoảng cách đã đi và đường đi để truy vết; khi không gian tìm kiếm lớn lượng thông tin này có thể tăng rất nhanh, nhiều khi trở thành điểm nghẽn trước cả thời gian chạy.\n\n[Lời dẫn chuyển tiếp sang bảng tổng kết] A* cho đường tối ưu với số đỉnh mở rộng thường ít hơn, nhưng hiệu quả phụ thuộc vào chất lượng heuristic và nó phải lưu nhiều đỉnh trong bộ nhớ. Mỗi hướng cải tiến đều là một đánh đổi giữa thời gian, bộ nhớ và độ chính xác. Như vậy mỗi thuật toán chỉ phù hợp với một lớp bài toán nhất định. Bảng tổng kết ở slide kế tiếp.',
     render(body) {
       body.innerHTML = '<div class="pm"><div class="card pro"><h2 class="h2">Ưu điểm</h2><ul>' +
         '<li><b>Tìm kiếm có định hướng:</b> vùng duyệt nghiêng về phía đích nhờ f = g + h</li>' +
-        '<li><b>Giảm mạnh số đỉnh chốt</b> khi h tốt, nhanh hơn Dijkstra trên đồ thị lớn</li>' +
-        '<li><b>Tối ưu toàn cục</b> khi h admissible và consistent</li></ul></div>' +
+        '<li><b>Có thể giảm số đỉnh chốt</b> khi h tốt, từ đó tăng tốc tìm kiếm so với Dijkstra</li>' +
+        '<li><b>Tối ưu toàn cục</b> khi h consistent và h(đích) = 0 (⇒ admissible), bản không mở lại đỉnh đã chốt</li></ul></div>' +
         '<div class="card con"><h2 class="h2">Nhược điểm</h2><ul>' +
-        '<li><b>Phụ thuộc chất lượng h:</b> h = 0 thành Dijkstra; h quá cao thì mất tối ưu</li>' +
+        '<li><b>Phụ thuộc chất lượng h:</b> h = 0 thành Dijkstra; h đánh giá quá cao thì không còn bảo đảm tối ưu</li>' +
         '<li>Bộ nhớ có thể rất lớn: lưu đỉnh chờ, đỉnh đã xét, khoảng cách, đường đi</li></ul></div></div>' +
         '<div class="banner"><span>Mỗi cải tiến là một đánh đổi: thời gian · bộ nhớ · độ chính xác</span><span class="arrow">→</span><span>so sánh cả 6 thuật toán</span><span class="arrow">→</span><span class="chip" style="--c:#F6F3EC;color:#14213D">Bảng tổng kết</span></div>';
     }
@@ -2894,19 +2918,19 @@ svg.graph { width: 100%; height: 100%; display: block; }
   /* =========================== BẢNG TỔNG KẾT =========================== */
   const summary = {
     id: 'summary', stop: 6, chip: 'Tổng kết', title: 'Tổng kết 6 thuật toán',
-    notes: 'Bảng tổng kết theo các nội dung đã nêu ở trên (không cần đọc hết, chỉ nhấn mạnh các điểm chính).\n\nÝ tưởng chính: DFS đi sâu hết nhánh rồi quay lui; BFS loang theo từng lớp; Topo + DP là quy hoạch động theo thứ tự Topo; Bellman-Ford lặp relaxation các cạnh; Dijkstra tham lam chọn đỉnh gần nhất; A* là Dijkstra thêm heuristic h.\n\nCấu trúc dữ liệu: Stack hoặc đệ quy; Queue; danh sách Topo; danh sách cạnh; Priority Queue (min-heap) cho cả Dijkstra và A*.\n\nĐiều kiện áp dụng: DFS mọi đồ thị; BFS không trọng số (hoặc trọng số bằng nhau); Topo + DP phải là DAG; Bellman-Ford cho phép trọng số âm; Dijkstra trọng số không âm; A* trọng số không âm, h admissible và consistent.\n\nĐộ phức tạp: Θ(V + E) cho DFS, BFS, Topo + DP; O(VE) cho Bellman-Ford; O((V + E) log V) cho Dijkstra và A*.\n\nMỗi hướng cải tiến là một đánh đổi giữa thời gian, bộ nhớ và độ chính xác. Như vậy mỗi thuật toán chỉ phù hợp với một lớp bài toán nhất định. [Chuyển tiếp] Để thấy rõ điều đó, phần tiếp theo sẽ trực quan hóa các thuật toán trên cùng một bài toán: mê cung.',
+    notes: 'Bảng tổng kết theo các nội dung đã nêu ở trên (không cần đọc hết, chỉ nhấn mạnh các điểm chính).\n\nÝ tưởng chính: DFS đi sâu hết nhánh rồi quay lui; BFS loang theo từng lớp; Topo + DP là quy hoạch động theo thứ tự Topo; Bellman-Ford lặp relaxation các cạnh; Dijkstra tham lam chọn đỉnh gần nhất; A* là Dijkstra thêm heuristic h.\n\nCấu trúc dữ liệu: Stack hoặc đệ quy; Queue; danh sách Topo; danh sách cạnh; Priority Queue (min-heap) cho cả Dijkstra và A*.\n\nĐiều kiện áp dụng: DFS mọi đồ thị; BFS không trọng số hoặc mọi cạnh cùng trọng số không âm; Topo + DP phải là DAG; Bellman-Ford cho phép cạnh âm và phát hiện chu trình âm đi tới được từ nguồn; Dijkstra trọng số không âm; A* trọng số không âm, h consistent và h(đích) = 0 (kéo theo admissible).\n\nĐộ phức tạp thời gian xấu nhất: Θ(V + E) cho DFS, BFS, Topo + DP; O(VE) cho Bellman-Ford; O((V + E) log V) cho Dijkstra và A*.\n\nMỗi hướng cải tiến là một đánh đổi giữa thời gian, bộ nhớ và độ chính xác. Như vậy mỗi thuật toán chỉ phù hợp với một lớp bài toán nhất định. [Chuyển tiếp] Để thấy rõ điều đó, phần tiếp theo sẽ trực quan hóa các thuật toán trên cùng một bài toán: mê cung.',
     render(body) {
       const ORDER = ['dfs', 'bfs', 'topodp', 'bellman', 'dijkstra', 'astar'];
       const R = [
         ['Ý tưởng chính', ['Đi sâu hết nhánh rồi quay lui', 'Loang theo từng lớp', 'DP theo thứ tự Topo', 'Lặp relaxation các cạnh', 'Tham lam: chọn đỉnh gần nhất', 'Dijkstra + heuristic h']],
         ['Cấu trúc dữ liệu', ['Stack / đệ quy', 'Queue', 'Danh sách Topo', 'Danh sách cạnh', 'Priority Queue (min-heap)', 'Priority Queue (min-heap)']],
-        ['Điều kiện áp dụng', ['Mọi đồ thị', 'Không trọng số (hoặc bằng nhau)', 'DAG', 'Cho phép trọng số âm', 'Trọng số không âm', 'Không âm, h admissible và consistent']],
-        ['Độ phức tạp', ['Θ(V + E)', 'Θ(V + E)', 'Θ(V + E)', 'O(VE)', 'O((V + E) log V)', 'O((V + E) log V)']],
-        ['Ưu điểm', ['Đơn giản, dễ cài đặt', 'Đảm bảo đường ít cạnh nhất', 'Hiệu quả trên DAG, xử lý được trọng số âm', 'Xử lý được trọng số âm, phát hiện chu trình âm', 'Hiệu quả với trọng số không âm', 'Hướng tìm kiếm về đích']],
-        ['Hạn chế', ['Không đảm bảo đường ngắn nhất', 'Không tối ưu khi trọng số khác nhau', 'Chỉ áp dụng cho DAG', 'Tốn thời gian khi đồ thị lớn', 'Sai khi có cạnh âm', 'Phụ thuộc chất lượng heuristic']]
+        ['Điều kiện áp dụng', ['Mọi đồ thị (chỉ tìm một đường đi)', 'Không trọng số / cùng trọng số ≥ 0', 'DAG', 'Cho phép cạnh âm; phát hiện chu trình âm tới được từ nguồn', 'Trọng số không âm', 'Không âm, h consistent, h(đích) = 0']],
+        ['Thời gian xấu nhất', ['Θ(V + E)', 'Θ(V + E)', 'Θ(V + E)', 'O(VE)', 'O((V + E) log V)', 'O((V + E) log V)']],
+        ['Ưu điểm', ['Đơn giản, dễ cài đặt', 'Đảm bảo đường ít cạnh nhất', 'Hiệu quả trên DAG, xử lý được trọng số âm', 'Xử lý cạnh âm, phát hiện chu trình âm tới được từ nguồn', 'Hiệu quả với trọng số không âm', 'Hướng tìm kiếm về đích']],
+        ['Hạn chế', ['Không đảm bảo đường ngắn nhất', 'Không tối ưu khi trọng số khác nhau', 'Chỉ áp dụng cho DAG', 'Tốn thời gian khi đồ thị lớn', 'Không bảo đảm đúng với cạnh âm', 'Phụ thuộc chất lượng heuristic']]
       ];
       const head = '<tr><th style="width:190px"></th>' + ORDER.map((k) => '<th style="text-align:center;border-bottom:8px solid ' + A[k].color + ';color:' + A[k].color + ';font-size:28px">' + A[k].name + '</th>').join('') + '</tr>';
-      const trs = R.map((r) => '<tr><td style="font-weight:800;font-size:23px;color:var(--ink-2)">' + r[0] + '</td>' + r[1].map((t) => '<td style="' + (r[0] === 'Độ phức tạp' ? 'font-family:var(--mono);font-weight:700;text-align:center;font-size:23px' : 'font-size:22px;line-height:1.3') + '">' + t + '</td>').join('') + '</tr>').join('');
+      const trs = R.map((r) => '<tr><td style="font-weight:800;font-size:23px;color:var(--ink-2)">' + r[0] + '</td>' + r[1].map((t) => '<td style="' + (r[0] === 'Thời gian xấu nhất' ? 'font-family:var(--mono);font-weight:700;text-align:center;font-size:23px' : 'font-size:22px;line-height:1.3') + '">' + t + '</td>').join('') + '</tr>').join('');
       body.innerHTML = '<table class="t sum" style="table-layout:fixed;width:100%">' + head + trs + '</table>' +
         '<div class="banner"><span>Mỗi thuật toán chỉ phù hợp với một lớp bài toán</span><span class="arrow">→</span><span>trực quan hóa cả 6 trên cùng một bài toán</span><span class="arrow">→</span><span class="chip" style="--c:#F6F3EC;color:#14213D">Mê cung</span></div>';
     }
@@ -3077,7 +3101,7 @@ svg.graph { width: 100%; height: 100%; display: block; }
     return {
       key, applicable: true, ops: S.ops, ev: S.rec.ev, found: !!path, path,
       moves: path ? path.length - 1 : 0, cost: path ? pathCost(M0, path) : 0,
-      expanded: S.expanded, touched: S.touched, maxStruct: S.maxStruct || 0,
+      /* expanded: ý nghĩa riêng của từng thuật toán, không dùng so sánh chéo; so sánh chéo dùng touched = số đỉnh đã tiếp cận (cùng định nghĩa cho cả 6) */ expanded: S.expanded, touched: S.touched, maxStruct: S.maxStruct || 0,
       ms: (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0, phases: S.phases || []
     };
   }
@@ -3089,11 +3113,11 @@ svg.graph { width: 100%; height: 100%; display: block; }
     let sp = 0, ops = 0, expanded = 0, touched = 0, maxS = 0;
     marked[M0.start] = 1; stack[sp++] = M0.start; ops++; touched++; R.rec(ops, M0.start, 1); maxS = 1;
     while (sp > 0 && !marked[M0.target]) {
-      const u = stack[sp - 1];
+      const u = stack[sp - 1]; if (idx[u] === M0.adjStart[u]) expanded++;
       if (idx[u] < M0.adjStart[u + 1]) {
         const v = M0.adjTo[idx[u]++]; ops++;                       // xét một cạnh
         if (!marked[v]) { marked[v] = 1; parent[v] = u; stack[sp++] = v; ops++; touched++; R.rec(ops, v, 1); if (sp > maxS) maxS = sp; }
-      } else { sp--; ops++; expanded++; R.rec(ops, u, 2); }        // quay lui
+      } else { sp--; ops++; R.rec(ops, u, 2); }        // quay lui
     }
     return finish('dfs', M0, t0, { rec: R, ops, parent: marked[M0.target] ? parent : null, expanded, touched, maxStruct: maxS });
   }
@@ -3101,7 +3125,7 @@ svg.graph { width: 100%; height: 100%; display: block; }
   /* ---------- BFS: hàng đợi, dừng khi PHÁT HIỆN đích ---------- */
   function solveBfs(M0) {
     const t0 = now(), n = M0.n, R = makeRec(), parent = new Int32Array(n).fill(-1), seen = new Uint8Array(n), q = new Int32Array(n);
-    let qh = 0, qt = 0, ops = 0, expanded = 0, touched = 0, maxS = 0, found = false;
+    let qh = 0, qt = 0, ops = 0, expanded = 0, touched = 0, maxS = 0, found = (M0.start === M0.target);
     seen[M0.start] = 1; q[qt++] = M0.start; ops++; touched++; R.rec(ops, M0.start, 1); maxS = 1;
     while (qh < qt && !found) {
       const u = q[qh++]; ops++; expanded++;                        // dequeue
@@ -3182,10 +3206,11 @@ svg.graph { width: 100%; height: 100%; display: block; }
       }
       if (!changed) break;
     }
-    ops += M0.arcs;                                                  // vòng thứ V: kiểm tra chu trình âm
+    let negCycle = false;  // vòng thứ V: kiểm tra chu trình âm (chạy thật)
+    for (let u = 0; u < n; u++) { if (!M0.cost[u]) continue; for (let e = M0.adjStart[u]; e < M0.adjStart[u + 1]; e++) { ops++; if (dist[u] !== INF && dist[u] + M0.adjW[e] < dist[M0.adjTo[e]]) negCycle = true; } }
     seenList.forEach((c) => R.rec(ops, c, 2));                       // xong: mọi ô đã có khoảng cách chính thức
     const r = finish('bellman', M0, t0, { rec: R, ops, parent: dist[M0.target] < INF ? parent : null, expanded: touched, touched });
-    r.rounds = rounds;
+    r.rounds = rounds; r.negCycle = negCycle;
     return r;
   }
 
@@ -3267,15 +3292,15 @@ svg.graph { width: 100%; height: 100%; display: block; }
   /* ------------------------------------------------------------------ */
   const intro = {
     id: 'maze-intro', stop: 6, chip: 'Mê cung', title: 'Mê cung: cùng một bài toán, sáu cách giải',
-    notes: 'Từ đây ta trực quan hóa cả 6 thuật toán trên cùng một mê cung. Mỗi ô trống là một đỉnh, hai ô kề nhau là một cạnh; đi từ ô góc trên bên trái (xanh) tới ô góc dưới bên phải (đỏ).\n\nCó 4 loại mê cung, chọn loại nào thì cả 6 thuật toán chạy cùng lúc trên loại đó. (1) Mê cung hoàn hảo: không có vòng, chỉ có một đường đi nên mọi thuật toán cho cùng kết quả, khác nhau ở lượng việc phải làm. (2) Mê cung có vòng: nhiều đường đi, DFS thường không ra đường ngắn nhất. (3) Địa hình có bùn: ô bùn tốn 5, ô thường tốn 1 nên BFS (chỉ đếm số bước) cho đường sai chi phí. (4) Mê cung một chiều: chỉ được đi sang phải hoặc xuống, là DAG nên Topo + DP chạy được; ở ba loại còn lại có chu trình nên Topo + DP KHÔNG áp dụng được.\n\nCách đo thời gian: đếm số thao tác cơ bản theo đúng quy ước độ phức tạp (phím K): xét một cạnh tính 1; push hoặc pop stack, queue tính 1; thao tác heap tính khoảng log V. Đếm số thao tác công bằng hơn đo mili giây vì không phụ thuộc máy, và vì mỗi giây mọi khung nhận cùng một số thao tác nên thuật toán nào ít thao tác hơn sẽ về đích trước. Bảng bên phải còn có thời gian chạy thật theo mili giây để đối chiếu.',
+    notes: 'Từ đây ta trực quan hóa cả 6 thuật toán trên cùng một mê cung. Mỗi ô trống là một đỉnh, hai ô kề nhau là một cạnh; đi từ ô góc trên bên trái (xanh) tới ô góc dưới bên phải (đỏ).\n\nCó 5 loại mê cung, chọn loại nào thì cả 6 thuật toán chạy cùng lúc trên loại đó. (1) Mê cung hoàn hảo: không có vòng, chỉ có một đường đi nên các thuật toán áp dụng được đều cho cùng đường đi, khác nhau ở lượng việc phải làm (Topo + DP không áp dụng vì các cạnh hai chiều tạo chu trình có hướng). (2) Mê cung có vòng: nhiều đường đi, DFS thường không ra đường ngắn nhất. (3) Không gian mở: vật cản rải rác, thấy rõ tác dụng la bàn của A*. (4) Địa hình có bùn: ô bùn tốn 5, ô thường tốn 1 nên BFS tối ưu số bước nhưng không bảo đảm tối ưu tổng chi phí. (5) Mê cung một chiều: chỉ được đi sang phải hoặc xuống, là DAG nên Topo + DP chạy được; ở bốn loại còn lại có chu trình nên Topo + DP KHÔNG áp dụng được.\n\nCách đo (chi phí thao tác quy đổi): đếm số thao tác cơ bản theo đúng quy ước độ phức tạp (phím K): xét một cạnh tính 1; push hoặc pop stack, queue tính 1; thao tác heap tính khoảng log V. Chỉ số này ít phụ thuộc máy nhưng không đo đầy đủ mọi phép toán: Topo còn tính Kahn và kiểm tra đỉnh; Bellman-Ford tính cả vòng kiểm tra chu trình âm; chi phí heuristic và khởi tạo không được tính đầy đủ.  Mỗi giây mọi khung nhận cùng ngân sách quy đổi nên khung nào xong sớm có chi phí thao tác quy đổi thấp hơn theo mô hình đang xét. Bảng bên phải còn có thời gian chạy thật theo mili giây để đối chiếu. Lưu ý: chi phí quy đổi là mô hình lý thuyết (ước lượng), không phải số lệnh máy thật, nên không kết luận “nhanh gấp X lần” chỉ từ tỉ lệ các con số.',
     render(body) {
       const card = (t, c, d) => '<div class="card" style="border-top:7px solid ' + c + ';padding:12px 20px;display:flex;flex-direction:column;justify-content:center"><div class="h3" style="margin-bottom:4px;font-size:26px">' + t + '</div><div style="font-size:25px;line-height:1.25">' + d + '</div></div>';
       const types = M.TYPE_ORDER.map((k, i) => card((i + 1) + '. ' + M.TYPES[k].name, ['#6D5BD0', '#2F80ED', '#E4572E', '#B7791F', '#3FA34D'][i], M.TYPES[k].note + (k === 'dag' ? '. Topo + DP chỉ chạy được ở loại này.' : ''))).join('');
       body.innerHTML = '<div style="position:absolute;inset:0;display:grid;grid-template-columns:1.1fr 1fr;gap:28px">' +
         '<div style="display:grid;grid-template-rows:repeat(5,1fr);gap:12px">' + types + '</div>' +
-        '<div style="display:flex;flex-direction:column;gap:16px"><div class="card" style="padding:16px 22px"><div class="h3">Cách đo “thời gian”</div>' +
-        '<table class="t" style="font-size:26px;margin-top:6px"><tr><td>Xét một cạnh</td><td style="font-family:var(--mono);font-weight:700">1</td></tr><tr><td>push / pop stack, queue</td><td style="font-family:var(--mono);font-weight:700">1</td></tr><tr><td>insert / extractMin heap</td><td style="font-family:var(--mono);font-weight:700">⌈log₂ n⌉</td></tr></table></div>' +
-        '<div class="card" style="padding:16px 22px;font-size:26px;line-height:1.35"><b>Công bằng:</b> mỗi giây, cả 6 khung nhận cùng số thao tác. Khung nào xong sớm là thuật toán đó ít việc hơn.</div>' +
+        '<div style="display:flex;flex-direction:column;gap:16px"><div class="card" style="padding:16px 22px"><div class="h3">Cách đo: chi phí thao tác ước lượng</div>' +
+        '<table class="t" style="font-size:26px;margin-top:6px"><tr><td>Xét một cạnh</td><td style="font-family:var(--mono);font-weight:700">1</td></tr><tr><td>push / pop stack, queue</td><td style="font-family:var(--mono);font-weight:700">1</td></tr><tr><td>insert / extractMin heap</td><td style="font-family:var(--mono);font-weight:700">max(1, ⌈log₂ n⌉)</td></tr></table></div>' +
+        '<div class="card" style="padding:16px 22px;font-size:26px;line-height:1.35"><b>Quy ước:</b> cùng ngân sách quy đổi mỗi giây. Topo tính cả Kahn và kiểm tra đỉnh; Bellman-Ford tính cả vòng kiểm tra chu trình âm. Chỉ số không tính đủ mọi phép toán và không phải thời gian chạy thật.</div>' +
         '<div class="card" style="padding:16px 22px;font-size:26px;line-height:1.35;display:flex;gap:18px;align-items:center;flex-wrap:wrap"><span><i style="display:inline-block;width:22px;height:22px;background:#F2B544;vertical-align:-3px"></i> đã phát hiện</span><span><i style="display:inline-block;width:22px;height:22px;background:#2A9D8F;vertical-align:-3px"></i> đã xử lý</span><span><i style="display:inline-block;width:22px;height:22px;background:#E4572E;vertical-align:-3px"></i> đường tìm được</span><span><i style="display:inline-block;width:22px;height:22px;background:#C4A078;vertical-align:-3px"></i> bùn (chi phí 5)</span></div></div></div>';
     }
   };
@@ -3284,7 +3309,7 @@ svg.graph { width: 100%; height: 100%; display: block; }
   const demo = {
     id: 'maze-demo', stop: 6, chip: 'Mê cung · Demo', title: 'Demo: 6 thuật toán chạy đồng thời', demo: true,
     hint: 'Space chạy/dừng · ← → bước · Home làm lại · End chạy hết',
-    notes: 'DEMO. Chọn một loại mê cung ở cột bên phải; bấm Space để cả 6 thuật toán chạy cùng lúc. Mỗi khung có bộ đếm số thao tác; khung nào xong thì hiện ✓ cùng số bước và chi phí, kèm huy hiệu thứ hạng theo số thao tác.\n\nGợi ý kể chuyện theo từng loại: Mê cung hoàn hảo: cả 6 ra cùng đường, DFS và A* ít việc, Bellman-Ford rất nhiều việc vì lặp quét mọi cạnh. Mê cung có vòng: DFS có đường dài hơn (✗ không tối ưu), BFS, Dijkstra, Bellman-Ford, A* đều ngắn nhất; A* ít ô phải xét hơn Dijkstra. Địa hình có bùn: BFS ra đường ít bước nhưng chi phí cao hơn (✗), Dijkstra, Bellman-Ford, A* tối ưu. Một chiều: Topo + DP chạy được và đúng.\n\nBellman-Ford chạy lâu nhất, nên dùng tốc độ lớn hoặc nhấn End. Có thể đổi seed để sinh mê cung khác; cùng seed luôn cho cùng mê cung.',
+    notes: 'DEMO. Chọn một loại mê cung ở cột bên phải; bấm Space để cả 6 thuật toán chạy cùng lúc. Mỗi khung có bộ đếm số thao tác; khung nào xong thì hiện ✓ cùng số bước và chi phí, kèm huy hiệu thứ hạng theo số thao tác.\n\nGợi ý kể chuyện theo từng loại: Mê cung hoàn hảo: 5 thuật toán áp dụng được tìm cùng đường đơn duy nhất; Topo + DP không áp dụng vì cạnh hai chiều tạo chu trình có hướng. DFS và A* có thể ít việc hơn Bellman-Ford. Mê cung có vòng: DFS có thể cho đường dài hơn (✗ không tối ưu), BFS, Dijkstra, Bellman-Ford, A* đều ngắn nhất; A* có thể mở rộng ít ô hơn Dijkstra, tùy heuristic và cách xử lý khóa bằng nhau. Địa hình có bùn: BFS tối ưu số bước nhưng có thể có chi phí cao hơn (✗), Dijkstra, Bellman-Ford, A* tối ưu. Một chiều: Topo + DP chạy được và đúng.\n\nBellman-Ford thường có chi phí quy đổi lớn trên các mê cung này; nếu demo kéo dài, tăng tốc hoặc nhấn End. Có thể đổi seed để sinh mê cung khác; cùng seed luôn cho cùng mê cung.',
     render(body, ctx) {
       if (ctx.thumb) { body.innerHTML = '<div style="position:absolute;inset:0;display:grid;place-items:center;font-size:110px;font-weight:800;color:#2F80ED">MÊ CUNG</div>'; return; }
       const O = M.ALGO_ORDER;
@@ -3341,7 +3366,7 @@ svg.graph { width: 100%; height: 100%; display: block; }
         O.forEach((k) => {
           const r = data.res[k], p = P(k), fin = !r.applicable || doneAt(k);
           p.querySelector('.ops').textContent = r.applicable ? fmtN(Math.min(T, r.ops)) : '';
-          p.querySelector('.rk').textContent = r.applicable && fin ? '🏁 #' + (order.indexOf(k) + 1) : '';
+          p.querySelector('.rk').textContent = r.applicable && fin ? '🏁 #' + (1 + order.filter((x) => data.res[x].ops < r.ops).length) : '';
           const na = p.querySelector('.na');
           na.style.display = !r.applicable ? 'grid' : 'none';
           if (!r.applicable) na.innerHTML = '<div>Không áp dụng<br><span style="font-weight:500;font-size:20px">đồ thị có chu trình, không có thứ tự Topo</span></div>';
@@ -3351,7 +3376,7 @@ svg.graph { width: 100%; height: 100%; display: block; }
           const r = data.res[k], fin = !r.applicable || doneAt(k);
           return '<tr><td style="color:' + A[k].color + ';font-weight:800">' + A[k].name + '</td>' + (r.applicable ? '<td class="n">' + fmtN(r.ops) + '</td><td class="n">' + (fin ? r.moves : '…') + '</td><td class="n">' + (fin ? r.cost : '…') + '</td><td class="n">' + (fin ? r.ms.toFixed(1) : '…') + '</td>' : '<td colspan="4" class="muted" style="text-align:center">không áp dụng</td>') + '</tr>';
         }).join('');
-        body.querySelector('.res').innerHTML = '<tr style="font-size:17px"><th></th><th class="n">Thao tác</th><th class="n">Bước</th><th class="n">Chi phí</th><th class="n">ms</th></tr>' + rows +
+        body.querySelector('.res').innerHTML = '<tr style="font-size:17px"><th></th><th class="n">Ước lượng</th><th class="n">Bước</th><th class="n">Chi phí</th><th class="n">ms</th></tr>' + rows +
           '<tr><td colspan="5" class="muted" style="font-size:17px;padding-top:8px">' + M.TYPES[type].name + ' · ' + data.maze.open + ' ô trống · ' + data.maze.arcs + ' cạnh · seed ' + seed + '</td></tr>';
         body.querySelectorAll('[data-type]').forEach((b) => b.classList.toggle('pri', b.dataset.type === type));
         body.querySelector('.spd').textContent = fmtN(SPEEDS[speedI]) + ' thao tác/giây';
@@ -3403,7 +3428,7 @@ svg.graph { width: 100%; height: 100%; display: block; }
   /* ------------------------------------------------------------------ */
   const findings = {
     id: 'maze-result', stop: 6, chip: 'Mê cung', title: 'Kết quả: không có thuật toán “tốt nhất” cho mọi bài',
-    notes: 'Bảng này là số thao tác thực đo trên mê cung 41 × 41, seed 7, cùng một cách đếm như ở demo; chạy lại demo sẽ thấy đúng các con số này.\n\nĐọc bảng: ở mê cung hoàn hảo DFS rẻ nhất (chỉ có một đường), còn Bellman-Ford đắt gấp chục đến trăm lần vì lặp quét toàn bộ cạnh. Ở mê cung có vòng, BFS rẻ nhất trong các thuật toán cho đường tối ưu (không trọng số), A* sát sau. Ở địa hình có bùn, A* ít thao tác nhất nhờ heuristic khoảng cách Manhattan, còn BFS cho đường sai chi phí. DFS rẻ nhưng ra đường dài hơn; BFS ở địa hình có bùn ra đường nhiều ô nhưng chi phí cao hơn tối ưu. Ở mê cung một chiều, mọi thuật toán đúng và Topo + DP làm đúng một lượt, nhưng vẫn cần tính thứ tự Topo.\n\nKết luận chuyển sang LeetCode: bài toán thật thường có thêm ràng buộc, nên phải chọn và biến đổi thuật toán cho hợp.',
+    notes: 'Bảng thể hiện chi phí thao tác quy đổi theo mô hình đếm của demo, lấy trung bình trên 5 seed (7–11), mê cung 41 × 41. Đây là chỉ số ước lượng khối lượng công việc, không phải thời gian chạy thực tế; demo chạy từng seed nên số mỗi lần sẽ khác, hãy so xu hướng chứ đừng so từng con số.\n\nĐọc bảng: trong mẫu 5 seed này, ở mê cung hoàn hảo DFS có chi phí ước lượng thấp nhất (chỉ có một đường), còn Bellman-Ford đắt gấp khoảng 100–200 lần vì lặp quét toàn bộ cạnh. Ở mê cung có vòng, BFS rẻ nhất trong các thuật toán cho đường tối ưu (không trọng số), A* sát sau. Ở địa hình có bùn, A* ít thao tác nhất nhờ heuristic khoảng cách Manhattan, còn BFS không bảo đảm tối ưu tổng chi phí. DFS rẻ nhưng ra đường dài hơn; BFS ở địa hình có bùn có thể cho đường ít bước nhưng chi phí cao hơn tối ưu. Ở mê cung một chiều của demo, mọi đường hợp lệ tới đích có cùng số bước và trọng số đơn vị; vì vậy DFS cũng tìm được đường tối ưu nếu có đường đi. Topo + DP nới lỏng cạnh theo một lượt thứ tự Topo, nhưng vẫn cần tính thứ tự này.\n\nKết luận chuyển sang LeetCode: bài toán thật thường có thêm ràng buộc, nên phải chọn và biến đổi thuật toán cho hợp.',
     render(body) {
       const O = M.ALGO_ORDER;
       const SEEDS = [7, 8, 9, 10, 11];
@@ -3429,7 +3454,7 @@ svg.graph { width: 100%; height: 100%; display: block; }
         return '<td style="text-align:center;font-size:22px;' + (best ? 'background:#E3F3E6;font-weight:800;' : '') + '"><span style="font-family:var(--mono)">' + fmtN(r.ops) + '</span><br><span style="font-size:18px;color:' + (r.optimal ? '#1d7a3a' : '#B3261E') + '">' + (r.optimal ? '✓ tối ưu' : '✗ ' + r.optCount + '/' + r.total + ' (TB ' + r.cost + ')') + '</span></td>';
       }).join('') + '</tr>').join('');
       body.innerHTML = '<table class="t sum mzr" style="table-layout:fixed;width:100%">' + head + rows + '</table>' +
-        '<div class="muted" style="font-size:22px;margin-top:10px">Trung bình số thao tác cơ bản trên 5 seed (7–11), mê cung 41 × 41 (hướng cạnh đã xáo trộn ngẫu nhiên theo seed). ✓ = luôn tối ưu, nền xanh = ít thao tác nhất trong các thuật toán tối ưu.</div>' +
+        '<div class="muted" style="font-size:22px;margin-top:10px">Chi phí thao tác ước lượng, trung bình 5 seed (7–11), mê cung 41 × 41 (hướng cạnh đã xáo trộn ngẫu nhiên theo seed). ✓ = luôn tối ưu, nền xanh = ít thao tác nhất trong các thuật toán tối ưu.</div>' +
         '<div class="banner"><span>Chọn thuật toán theo dạng bài toán</span><span class="arrow">→</span><span class="chip" style="--c:#F6F3EC;color:#14213D">LeetCode 1928</span></div>';
     }
   };
@@ -3477,31 +3502,31 @@ svg.graph { width: 100%; height: 100%; display: block; }
   /* ---------- 2. Vì sao chọn Dijkstra ---------- */
   lc.choose = {
     id: 'lc-choose', stop: 6, chip: 'LeetCode 1928', title: 'Vì sao chọn Dijkstra (biến thể)?',
-    notes: 'Vì sao chọn Dijkstra: phí và thời gian đều không âm, và bản chất tham lam của Dijkstra là luôn mở rộng trạng thái có chi phí nhỏ nhất trong min-heap. Nhờ vậy ngay lần đầu chạm tới đích, chi phí đó chắc chắn là nhỏ nhất hợp lệ, nên dừng sớm được.\n\nSo sánh: BFS không phù hợp vì chỉ đúng khi không trọng số hoặc trọng số bằng nhau, còn ở đây chi phí và thời gian thay đổi theo từng đỉnh, từng cạnh. Bellman-Ford và Floyd-Warshall không tối ưu: độ phức tạp cao (O(V·E) hoặc O(V³)), vốn thiết kế cho trọng số âm trong khi bài chỉ có trọng số dương, và không xử lý trực tiếp ràng buộc thời gian của bài toán hai tiêu chí. Quy hoạch động DP[time][u] khả thi nhưng tốn kém vì duyệt time từ 1 đến maxTime cho mọi đỉnh, phải tính cả những trạng thái rác là thời điểm không thể đến được u. Dijkstra biến thể kết hợp min-heap với cắt nhánh, chỉ duyệt các trạng thái thực sự cần thiết.',
+    notes: 'Vì sao chọn Dijkstra: phí và thời gian đều không âm, và bản chất tham lam của Dijkstra là luôn mở rộng trạng thái có chi phí nhỏ nhất trong min-heap. Nhờ vậy trạng thái đích đầu tiên được lấy ra khỏi heap có chi phí nhỏ nhất hợp lệ, nên dừng sớm được.\n\nSo sánh: BFS không phù hợp vì chỉ đúng khi không trọng số hoặc mọi cạnh cùng trọng số không âm, còn ở đây chi phí và thời gian thay đổi theo từng đỉnh, từng cạnh. Bellman-Ford và Floyd-Warshall kém phù hợp: độ phức tạp cao (O(V·E) hoặc O(V³)) và bản thông thường không quản lý trực tiếp ràng buộc thời gian của bài toán hai tiêu chí (chúng vẫn chạy được trên trọng số dương). Quy hoạch động DP[time][u] cũng là một lời giải chuẩn, có thời gian O(maxTime·(V+E)) với cách duyệt theo thời gian, rút gọn thành O(maxTime·E) nếu V = O(E); có thể phải xét nhiều trạng thái không đến được hoặc không cần thiết. Dijkstra biến thể kết hợp min-heap với cắt nhánh nên phù hợp với bài này (ưu tiên chi phí nhỏ nhất, cắt nhánh, dừng sớm), nhưng không phải lúc nào cũng nhanh hơn DP trong trường hợp xấu nhất.',
     render(body) {
       const R = [
-        ['BFS', '#2F80ED', 'Không phù hợp', 'Chỉ đúng khi không trọng số (hoặc bằng nhau); ở đây chi phí và thời gian đổi theo đỉnh, cạnh'],
-        ['Bellman-Ford / Floyd-Warshall', '#D64545', 'Không tối ưu', 'O(V·E) hoặc O(V³); sinh ra cho trọng số âm; không xử lý trực tiếp ràng buộc thời gian'],
-        ['Quy hoạch động DP[time][u]', '#B7791F', 'Khả thi nhưng tốn kém', 'Duyệt time từ 1 đến maxTime cho mọi đỉnh, tính cả trạng thái “rác”'],
-        ['Dijkstra (biến thể)', COLOR, 'Tối ưu nhất', 'Min-heap + cắt nhánh: chỉ duyệt các trạng thái thực sự cần thiết']
+        ['BFS', '#2F80ED', 'Không phù hợp', 'Chỉ đúng khi không trọng số hoặc mọi cạnh cùng trọng số không âm; ở đây chi phí và thời gian đổi theo đỉnh, cạnh'],
+        ['Bellman-Ford / Floyd-Warshall', '#D64545', 'Kém phù hợp', 'O(V·E) hoặc O(V³); bản thông thường không quản lý trực tiếp ràng buộc thời gian (vẫn chạy được trên trọng số dương)'],
+        ['Quy hoạch động DP[time][u]', '#B7791F', 'Khả thi, cũng là lời giải chuẩn', 'O(maxTime·(V+E)); có thể xét nhiều trạng thái không cần thiết'],
+        ['Dijkstra (biến thể)', COLOR, 'Phù hợp với bài này', 'Min-heap kết hợp cắt nhánh: giảm số trạng thái phải mở rộng, cho phép dừng sớm khi có đáp án tối ưu']
       ];
       body.innerHTML = '<table class="t sum" style="table-layout:fixed;width:100%"><tr><th style="width:440px">Thuật toán</th><th style="width:300px">Đánh giá</th><th>Lí do</th></tr>' +
         R.map((r, i) => '<tr' + (i === 3 ? ' style="background:#E3F3E6"' : '') + '><td style="font-weight:800;font-size:27px;color:' + r[1] + '">' + r[0] + '</td><td style="font-weight:800;font-size:26px">' + r[2] + '</td><td style="font-size:25px;line-height:1.3">' + r[3] + '</td></tr>').join('') + '</table>' +
-        '<div class="banner"><span>Phí, thời gian ≥ 0</span><span class="arrow">→</span><span>tham lam: lần đầu chạm đích là chi phí nhỏ nhất, dừng sớm</span></div>';
+        '<div class="banner"><span>Phí, thời gian ≥ 0</span><span class="arrow">→</span><span>tham lam: lần đầu lấy đích ra khỏi heap là chi phí nhỏ nhất, dừng sớm</span></div>';
     }
   };
 
   /* ---------- 3. Ba điểm khác biệt ---------- */
   lc.diff = {
     id: 'lc-diff', stop: 6, chip: 'LeetCode 1928', title: 'Dijkstra chuẩn nâng cấp ở 3 điểm',
-    notes: 'Để xử lý ràng buộc thời gian, Dijkstra truyền thống được nâng cấp ba điểm.\n\n1. Mở rộng không gian trạng thái: Dijkstra chuẩn mỗi trạng thái chỉ là đỉnh u; biến thể dùng bộ ba (cost, u, time) trong min-heap, trong đó cost là tổng phí đã trả và là độ ưu tiên chính, u là thành phố hiện tại, time là tổng thời gian đã đi.\n\n2. Định nghĩa lại mảng min_time: min_time[u] lưu thời gian ngắn nhất từng dùng để đến u.\n\n3. Cắt nhánh: khi lấy (cost, u, time) ra khỏi heap, bỏ qua ngay nếu time ≥ min_time[u]. Vì heap luôn ra trạng thái có cost tăng dần, nên nếu ta tới u với thời gian trễ hơn hoặc bằng lần tới u trước đó thì trạng thái hiện tại vừa đắt hơn (hoặc bằng) vừa tốn thời gian hơn: nó lép vế và loại ngay.',
+    notes: 'Để xử lý ràng buộc thời gian, Dijkstra truyền thống được nâng cấp ba điểm.\n\n1. Mở rộng không gian trạng thái: Dijkstra chuẩn mỗi trạng thái chỉ là đỉnh u; biến thể dùng bộ ba (cost, u, time) trong min-heap, trong đó cost là tổng phí đã trả và là độ ưu tiên chính, u là thành phố hiện tại, time là tổng thời gian đã đi.\n\n2. Định nghĩa lại mảng min_time: min_time[u] lưu thời gian nhỏ nhất trong các trạng thái tại u đã được mở rộng; ban đầu là ∞.\n\n3. Cắt nhánh: khi lấy (cost, u, time) ra khỏi heap, bỏ qua ngay nếu time ≥ min_time[u]. Vì heap luôn ra trạng thái có cost không giảm, nên nếu ta tới u với thời gian trễ hơn hoặc bằng lần tới u trước đó thì trạng thái hiện tại có chi phí và thời gian đều không nhỏ hơn trạng thái đã mở rộng trước đó: nó lép vế và loại ngay.',
     render(body) {
       const col = (h, a, b) => '<div class="card" style="padding:18px 24px"><div class="h3" style="margin-bottom:8px">' + h + '</div><div style="font-size:27px;line-height:1.35"><div class="muted" style="font-size:23px">Dijkstra chuẩn</div>' + a + '<div class="muted" style="font-size:23px;margin-top:10px">Biến thể cho bài này</div><b>' + b + '</b></div></div>';
       body.innerHTML = '<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:24px">' +
         col('① Trạng thái', 'đỉnh <span class="mono">u</span>', '<span class="mono">(cost, u, time)</span><br><span style="font-weight:500">cost là khóa ưu tiên của min-heap</span>') +
-        col('② Mảng tối ưu', '<span class="mono">distTo[u]</span>: chi phí nhỏ nhất tới u', '<span class="mono">min_time[u]</span>: thời gian nhỏ nhất từng dùng để tới u') +
-        col('③ Cắt nhánh', 'bản ghi cũ: <span class="mono">done[u]</span>', '<span class="mono">time ≥ min_time[u]</span> ⇒ bỏ qua<br><span style="font-weight:500">vừa đắt hơn, vừa không nhanh hơn</span>') +
-        '</div><div class="banner"><span>Min-heap ra cost tăng dần</span><span class="arrow">→</span><span>lần đầu lấy ra đích là chi phí nhỏ nhất hợp lệ</span></div>';
+        col('② Mảng tối ưu', '<span class="mono">distTo[u]</span>: chi phí nhỏ nhất tới u', '<span class="mono">min_time[u]</span>: thời gian nhỏ nhất trong các trạng thái tại u đã mở rộng') +
+        col('③ Cắt nhánh', 'bản ghi cũ: <span class="mono">done[u]</span>', '<span class="mono">time ≥ min_time[u]</span> ⇒ bỏ qua<br><span style="font-weight:500">chi phí và thời gian đều không nhỏ hơn</span>') +
+        '</div><div class="banner"><span>Min-heap ra cost không giảm</span><span class="arrow">→</span><span>lần đầu lấy ra đích là chi phí nhỏ nhất hợp lệ</span></div>';
     }
   };
 
@@ -3551,11 +3576,11 @@ svg.graph { width: 100%; height: 100%; display: block; }
   /* ---------- Kết luận + Hỏi đáp ---------- */
   const conclusion = {
     id: 'conclusion', stop: 6, chip: 'Kết luận', title: 'Kết luận',
-    notes: 'Tóm tắt ba ý. Một: không có thuật toán tốt nhất cho mọi bài; mỗi thuật toán hợp với một lớp bài toán, phụ thuộc vào trọng số, chiều cạnh và chu trình. Hai: demo mê cung cho thấy cùng một bài mà số thao tác chênh nhau rất lớn, ví dụ Bellman-Ford tốn hàng trăm nghìn thao tác trên mê cung hoàn hảo trong khi DFS chỉ vài trăm, nhưng DFS không đảm bảo đường ngắn nhất. Ba: bài toán thật như LeetCode 1928 thường có thêm ràng buộc, nên ta biến đổi thuật toán, ở đây là mở rộng trạng thái của Dijkstra và cắt nhánh.',
+    notes: 'Tóm tắt ba ý. Một: không có thuật toán tốt nhất cho mọi bài; mỗi thuật toán hợp với một lớp bài toán, phụ thuộc vào trọng số, chiều cạnh và chu trình. Hai: demo mê cung cho thấy cùng một bài mà số thao tác chênh nhau rất lớn, ví dụ Bellman-Ford tốn khoảng 300 nghìn thao tác quy đổi trên mê cung hoàn hảo trong khi DFS chỉ khoảng 1,5 nghìn, nhưng DFS không đảm bảo đường ngắn nhất. Ba: bài toán thật như LeetCode 1928 thường có thêm ràng buộc, nên ta biến đổi thuật toán, ở đây là mở rộng trạng thái của Dijkstra và cắt nhánh.',
     render(body) {
       const items = [
         ['1', 'Chọn thuật toán theo bài toán', 'trọng số âm? có chu trình? DAG? có heuristic?', '#14213D'],
-        ['2', 'Cùng bài, số thao tác rất khác nhau', 'mê cung: DFS vài trăm, Bellman-Ford hàng trăm nghìn', A.astar.color],
+        ['2', 'Cùng bài, số thao tác rất khác nhau', 'mê cung hoàn hảo: DFS ~1,5 nghìn, Bellman-Ford ~300 nghìn', A.astar.color],
         ['3', 'Bài thật có thêm ràng buộc', 'LeetCode 1928: mở rộng trạng thái, cắt nhánh', COLOR]
       ];
       body.innerHTML = '<div style="display:grid;gap:22px;margin-top:10px">' + items.map((it) => '<div class="card" style="display:flex;align-items:center;gap:30px;padding:26px 34px;border-left:10px solid ' + it[3] + '"><div style="font-size:72px;font-weight:800;color:' + it[3] + ';width:70px">' + it[0] + '</div><div><div style="font-size:42px;font-weight:800">' + it[1] + '</div><div style="font-size:30px;color:var(--ink-2)">' + it[2] + '</div></div></div>').join('') + '</div>';
@@ -3563,16 +3588,33 @@ svg.graph { width: 100%; height: 100%; display: block; }
   };
   const qa = {
     id: 'qa', stop: -1, bare: true,
-    notes: 'Cảm ơn thầy/cô và các bạn đã lắng nghe. Nhóm em xin nhận câu hỏi. [TODO: điền tên nhóm, thành viên]\n\nGợi ý khi cần trả lời câu hỏi, bấm phím G để nhảy nhanh tới slide cần xem: bảng tổng kết (slide 37), mê cung (slide 38 đến 40), LeetCode (slide 41 đến 45). Phím K hiện quy ước kí hiệu và cách tính độ phức tạp.',
+    notes: 'Cảm ơn thầy/cô và các bạn đã lắng nghe. Nhóm em xin nhận câu hỏi.\n\nGợi ý khi cần trả lời câu hỏi, bấm phím G để nhảy nhanh tới slide cần xem: bảng tổng kết, mê cung hoặc LeetCode theo tên slide. Phím K hiện quy ước kí hiệu và cách tính độ phức tạp.',
     render(body) {
       body.innerHTML = '<div class="title-wrap"><div style="position:absolute;left:96px;top:300px;width:1500px"><div class="chip ghost" style="--c:#14213D;margin-bottom:26px">Cấu trúc dữ liệu và giải thuật</div>' +
         '<h1 class="big-title">Cảm ơn thầy/cô và các bạn<br><em>Hỏi & đáp</em></h1></div>' +
-        '<div style="position:absolute;left:96px;bottom:70px;font-size:28px;color:var(--ink-2)">[TÊN NHÓM] · [DANH SÁCH THÀNH VIÊN] · [GIẢNG VIÊN]</div></div>';
+        '</div>';
     }
   };
 
   SP.parts = SP.parts || {};
-  SP.parts.leetcode = [lc.problem, lc.choose, lc.diff, lc.trace, lc.demo];
+  lc.bigo = {
+    id: 'lc-bigo', stop: 6, chip: 'LeetCode 1928', title: 'LeetCode 1928: độ phức tạp',
+    notes: 'Đặt V là số thành phố, E là số đường, T = maxTime. Mỗi lần mở rộng thành phố u làm min_time[u] giảm thật sự; vì thời gian là số nguyên trong [0, T] nên mỗi thành phố được mở rộng tối đa T + 1 lần. Mỗi lần mở rộng xét mọi cạnh kề nên tổng số lần xét cạnh và số trạng thái đẩy vào heap đều là O(E·T). Mỗi thao tác heap tốn O(log(E·T)). Cộng khởi tạo O(V): thời gian O(V + E·T·log(E·T)); bộ nhớ O(V + E·T) do heap. Đây là cận trên cho bản cắt nhánh đang dùng, không phải mức luôn chạm tới. Không áp dụng trực tiếp O((V+E) log V) của Dijkstra thường vì trạng thái là (u, time) chứ không chỉ u. Nếu lưu cả đường đi trong từng trạng thái thì bộ nhớ còn lớn hơn.',
+    render(body) {
+      const R = [
+        ['Số lần mở rộng mỗi thành phố', '≤ T + 1', 'Mỗi lần mở rộng làm min_time[u] giảm thật sự (số nguyên trong [0, T])'],
+        ['Số lần xét cạnh', 'O(E·T)', 'Mỗi lần mở rộng u xét các cạnh kề của u'],
+        ['Số trạng thái vào heap', 'O(E·T)', 'Mỗi lần xét cạnh đẩy tối đa một trạng thái'],
+        ['Thời gian', 'O(V + E·T·log(E·T))', 'Khởi tạo O(V) + O(E·T) thao tác heap, mỗi thao tác O(log(E·T))'],
+        ['Bộ nhớ phụ', 'O(V + E·T)', 'min_time: V phần tử; heap: tới E·T + 1 trạng thái (chưa tính lưu đường đi)']
+      ];
+      body.innerHTML = '<div class="muted" style="font-size:28px;margin-bottom:14px">V thành phố · E đường (hai chiều) · T = maxTime</div>' +
+        '<table class="t sum" style="table-layout:fixed;width:100%"><tr><th style="width:420px">Đại lượng</th><th style="width:470px">Cận trên</th><th>Giải thích</th></tr>' +
+        R.map((r, i) => '<tr' + (i === 3 ? ' style="background:#E3F3E6"' : '') + '><td style="font-weight:800;font-size:26px">' + r[0] + '</td><td class="bigO" style="font-size:26px">' + r[1] + '</td><td style="font-size:24px;line-height:1.3">' + r[2] + '</td></tr>').join('') + '</table>' +
+        '<div class="banner"><span>Cận trên của bản cắt nhánh</span><span class="arrow">→</span><span>không dùng O((V+E) log V) của Dijkstra thường</span></div>';
+    }
+  };
+  SP.parts.leetcode = [lc.problem, lc.choose, lc.diff, lc.trace, lc.demo, lc.bigo];
   SP.parts.ending = [conclusion, qa];
 })();
 
@@ -3673,7 +3715,7 @@ svg.graph { width: 100%; height: 100%; display: block; }
      ============================================================ */
   add({
     id: 'title', stop: -1, bare: true,
-    notes: 'Chào thầy/cô và các bạn. Nhóm em trình bày về các thuật toán tìm đường đi ngắn nhất: 6 thuật toán, mỗi thuật toán có demo chạy trực tiếp, sau đó là demo mê cung so sánh cả 6 và một bài LeetCode ứng dụng. [TODO: điền tên nhóm, thành viên, giảng viên]',
+    notes: 'Chào thầy/cô và các bạn. Nhóm em trình bày về các thuật toán tìm đường đi ngắn nhất: 6 thuật toán, mỗi thuật toán có demo chạy trực tiếp, sau đó là demo mê cung so sánh cả 6 và một bài LeetCode ứng dụng.',
     render(body) {
       const pills = SP.ALGO_ORDER.map((k) => '<span class="pill" style="--c:' + A[k].color + '">' + A[k].name + '</span>').join('');
       body.innerHTML =
@@ -3760,14 +3802,14 @@ svg.graph { width: 100%; height: 100%; display: block; }
 
   add({
     id: 'common', stop: -1, chip: 'Mở đầu', title: 'Điểm chung của cả 6 thuật toán',
-    notes: 'Cả 6 thuật toán đều lặp lại cùng một việc: chọn một đỉnh để xử lý rồi xét các đỉnh kề của nó. Chúng chỉ khác nhau ở hai điểm: thứ tự xử lý đỉnh (mới nhất, cũ nhất, gần nguồn nhất...) và cấu trúc dữ liệu hỗ trợ (stack, queue, hàng đợi ưu tiên...). Khi tìm thấy đường tới một đỉnh, thuật toán ghi lại đỉnh cha vào mảng parent. Cuối cùng thủ tục TruyVet lần ngược parent từ target về start để dựng đường đi. Bấm K để xem bảng kí hiệu và quy ước độ phức tạp.',
+    notes: 'Cả 6 thuật toán đều lặp lại cùng một việc: chọn một đỉnh để xử lý rồi xét các đỉnh kề của nó (riêng Bellman-Ford không chọn đỉnh mà quét lần lượt mọi cạnh qua nhiều vòng). Chúng chỉ khác nhau ở hai điểm: thứ tự xử lý đỉnh (mới nhất, cũ nhất, gần nguồn nhất...) và cấu trúc dữ liệu hỗ trợ (stack, queue, hàng đợi ưu tiên...). Khi tìm thấy đường tới một đỉnh, thuật toán ghi lại đỉnh cha vào mảng parent. Cuối cùng thủ tục TruyVet lần ngược parent từ target về start để dựng đường đi. Bấm K để xem bảng kí hiệu và quy ước độ phức tạp.',
     render(body) {
       const r = SP.algos.dijkstra.run(G1, 'A', 'F').result;
       const chain = r.path.slice().reverse();
       const code = ['Thủ tục TruyVet(start, target):', '    path = danh sách rỗng', '    v = target', '    while v ≠ -1:', '        Thêm v vào đầu path', '        v = parent[v]                       // đỉnh cha của v', '    Trả về path                             // thứ tự: start → ... → target'];
       body.innerHTML = '<div class="crit" style="grid-template-columns:760px 1fr">' +
-        '<div><div class="card" style="margin-bottom:24px;padding:34px 36px"><div class="h2">Việc chung</div><div class="lead">Chọn một đỉnh để xử lý, rồi xét các đỉnh kề của nó.</div></div>' +
-        '<div class="card" style="padding:34px 36px"><div class="h2">Khác nhau ở 2 điểm</div><div class="lead" style="line-height:1.7">① Thứ tự xử lý đỉnh<br>② Cấu trúc dữ liệu hỗ trợ</div></div>' +
+        '<div><div class="card" style="margin-bottom:24px;padding:34px 36px"><div class="h2">Việc chung</div><div class="lead">Chọn một đỉnh để xử lý rồi xét các đỉnh kề (riêng Bellman-Ford quét lần lượt mọi cạnh).</div></div>' +
+        '<div class="card" style="padding:34px 36px"><div class="h2">Khác nhau ở 2 điểm</div><div class="lead" style="line-height:1.7">① Thứ tự xử lý đỉnh (hoặc cạnh)<br>② Cấu trúc dữ liệu hỗ trợ</div></div>' +
         '<div class="muted" style="margin-top:18px;font-size:26px">Bấm <b>K</b> để xem bảng kí hiệu &amp; quy ước độ phức tạp.</div></div>' +
         '<div><div class="card" style="background:#FBF9F3;padding:22px 0"><div class="codewrap show-cm" style="overflow:visible;padding:0;font-size:28px;line-height:44px;--c:#14213D">' + code.map((l) => SP.pseudoLine(l)).join('') + '</div></div>' +
         '<div class="card" style="margin-top:24px;padding:26px 30px"><div class="muted" style="font-size:24px;font-weight:700;margin-bottom:10px">VÍ DỤ (Dijkstra, A → F)</div>' +
@@ -3849,17 +3891,17 @@ svg.graph { width: 100%; height: 100%; display: block; }
   }, dj);
 
   djParts.complexity = Object.assign({ id: 'dijkstra-complexity', chip: 'Dijkstra', title: 'Dijkstra: độ phức tạp' }, dj, {
-    notes: 'Giả định: danh sách kề, Binary Min Heap (mỗi thao tác O(log V)), có dừng sớm khi đích được chốt; bảng xét trường hợp tìm đường tới mọi đỉnh và mọi đỉnh đều tới được.\n\nVì sao tốt nhất là Θ(V): hai dòng distTo[:] = ∞ và parent[:] = -1 luôn gán V phần tử, còn done[:] = False cũng tốn Θ(V) nên dù dừng sớm vẫn mất Θ(V). Các bước còn lại (chèn start, chốt start, relax cạnh, lấy đích) chỉ tốn O(log V), nhỏ hơn V nhiều.\n\nVì sao xấu nhất là O((V+E) log V): mỗi cạnh u→v chỉ được xét đúng một lần, vào lúc u được chốt. Nếu cạnh relax thành công thì có một lần PQ.insert. Số lần PQ.insert tối đa E (cộng 1 lần chèn start); số lần extractMin cũng tối đa E + 1. Mỗi thao tác heap tốn O(log E) = O(log V) vì E ≤ V². Cộng lại: khởi tạo O(V) + duyệt danh sách kề O(E) + thao tác heap (E+1) × O(log V) = O((V+E) log V).\n\nKhông gian O(V + E): distTo, parent, done mỗi mảng V phần tử; heap chứa tới E + 1 bản ghi vì một đỉnh có thể được chèn nhiều lần.',
+    notes: 'Giả định: danh sách kề, Binary Min Heap (mỗi thao tác O(log V)), tìm đường từ một nguồn đến một đích, dừng sớm khi đích được chốt.\n\nVì sao tốt nhất là Θ(V): hai dòng distTo[:] = ∞ và parent[:] = -1 luôn gán V phần tử, còn done[:] = False cũng tốn Θ(V) nên dù dừng sớm vẫn mất Θ(V). Các bước còn lại (chèn start, chốt start, relax cạnh, lấy đích) chỉ tốn O(log V), nhỏ hơn V nhiều.\n\nVì sao xấu nhất là O((V+E) log V): mỗi cạnh u→v chỉ được xét đúng một lần, vào lúc u được chốt. Nếu cạnh relax thành công thì có một lần PQ.insert. Số lần PQ.insert tối đa E (cộng 1 lần chèn start); số lần extractMin cũng tối đa E + 1. Mỗi thao tác heap tốn O(log(E+2)), suy ra O(log V) trên đồ thị đơn với V ≥ 2 vì E ≤ V². Cộng lại: khởi tạo O(V) + duyệt danh sách kề O(E) + thao tác heap (E+1) × O(log V) = O((V+E) log V).\n\nKhông gian O(V + E): distTo, parent, done mỗi mảng V phần tử; heap chứa tới E + 1 bản ghi vì một đỉnh có thể được chèn nhiều lần.',
     render(body) {
       const r = DJ().run(G1, 'A', 'F').result, c = r.counters;
       body.innerHTML = '<div class="cx"><div>' +
-        '<div class="muted" style="font-size:24px;margin-bottom:8px">Giả định: danh sách kề · Binary Min Heap (mỗi thao tác O(log V)) · có dừng sớm</div>' +
+        '<div class="muted" style="font-size:24px;margin-bottom:8px">Giả định: danh sách kề · Binary Min Heap · một nguồn, một đích · dừng sớm</div>' +
         '<table class="t"><tr><th>Trường hợp</th><th>Thời gian</th><th>Tình huống</th></tr>' +
         '<tr><td>Tốt nhất</td><td class="bigO">Θ(V)</td><td>start chỉ có đích là đỉnh kề: chốt start, lấy đích ra rồi dừng. Phần tốn nhất là khởi tạo mảng.</td></tr>' +
         '<tr><td>Trung bình</td><td>Phụ thuộc dữ liệu</td><td>Không vượt quá O((V+E) log V).</td></tr>' +
         '<tr><td>Xấu nhất</td><td class="bigO">O((V+E) log V)</td><td>Đích chốt cuối hoặc không tới được; gần E lần cập nhật thành công nên heap chứa nhiều bản ghi.</td></tr></table>' +
         '<table class="t" style="margin-top:18px"><tr><th>Không gian</th><th class="bigO" style="font-size:26px">O(V + E)</th></tr>' +
-        '<tr><td colspan="2">distTo, parent, done: V phần tử mỗi mảng → O(V). PQ: một đỉnh bị chèn nhiều lần (lazy deletion) → tới E + 1 bản ghi → O(E).</td></tr></table></div>' +
+        '<tr><td colspan="2">distTo, parent, done: V phần tử mỗi mảng → O(V). PQ: tối đa E + 1 bản ghi (lazy deletion). Mỗi thao tác O(log(E+2)) = O(log V) trên đồ thị đơn (V ≥ 2).</td></tr></table></div>' +
         '<div class="card"><div class="h3">Đếm trên demo (đồ thị 1, A → F)</div><div class="muted" style="font-size:24px">V = 6, E = 9 (18 mục trong danh sách kề)</div>' +
         '<div class="live" style="flex-direction:column;align-items:flex-start">' +
         '<span class="p">Đỉnh đã chốt <b>' + c.expanded + '</b> / 6</span><span class="p">Lần xét cạnh <b>' + c.edgeChecks + '</b> ≤ 18 (nhờ dừng sớm)</span>' +
@@ -3876,7 +3918,7 @@ svg.graph { width: 100%; height: 100%; display: block; }
         '<li>Min-Heap: O((V+E) log V) thay vì O(V²)</li>' +
         '<li>Ứng dụng cao: GPS, định tuyến mạng (OSPF)</li></ul></div>' +
         '<div class="card con"><h2 class="h2">Nhược điểm</h2><ul>' +
-        '<li><b>Sai</b> với cạnh âm: chốt khoảng cách quá sớm</li>' +
+        '<li><b>Không bảo đảm đúng</b> với cạnh âm: có thể chốt khoảng cách quá sớm</li>' +
         '<li>Không biết vị trí đích: quét lan mọi hướng</li>' +
         '<li>Đồ thị đặc (E ≈ V²): O(V² log V)</li>' +
         '<li>Heap chứa tới O(E) bản ghi cũ</li></ul></div></div>' +
@@ -3987,7 +4029,7 @@ svg.graph { width: 100%; height: 100%; display: block; }
         { range: [7, 17], title: '[Thao tác 1 & 2] Lặp V − 1 vòng relax & Dừng sớm',
           desc: 'Mỗi vòng duyệt mọi cạnh <code>u → v</code>: nếu <code>u</code> đã có đường tới và đi qua <code>u</code> ngắn hơn thì cập nhật <code>distTo[v]</code>, <code>parent[v]</code>. Nếu cả vòng không đổi (<code>thayDoi == False</code>) thì dừng sớm.' },
         { range: [19, 21], title: '[Thao tác 3] Vòng thứ V kiểm tra chu trình âm',
-          desc: 'Quét lại danh sách cạnh <code>E</code> thêm một lượt. Nếu vẫn còn cạnh cải thiện được khoảng cách, chứng tỏ tồn tại <b>chu trình âm</b> tới được từ <code>start</code>.' },
+          desc: 'Quét lại danh sách cạnh <code>E</code> thêm một lượt. Nếu vẫn còn cạnh cải thiện được khoảng cách, chứng tỏ tồn tại <b>chu trình âm</b> tới được từ <code>start</code>. <b>Lưu ý:</b> bản này báo “có chu trình âm” ngay khi vòng thứ V còn relax được, chưa phân biệt chu trình đó có dẫn tới <code>target</code> hay không; muốn biết phải kiểm tra thêm khả năng đi từ chu trình tới đích.' },
         { range: [23, 26], title: 'Truy vết kết quả',
           desc: 'Khi không có chu trình âm, nếu <code>distTo[target] ≠ ∞</code> thì lần ngược <code>parent[]</code> để thu được đường đi ngắn nhất (kể cả khi có cạnh âm).' }
       ]
@@ -4031,7 +4073,7 @@ svg.graph { width: 100%; height: 100%; display: block; }
         { range: [17, 22], title: '[Thao tác 1] Mở rộng khi nhanh hơn',
           desc: 'Nếu <code>time < min_time[u]</code>, cập nhật <code>min_time[u] = time</code> rồi xét các thành phố kề <code>v</code>: chỉ đẩy trạng thái mới vào <code>pq</code> khi <code>next_time <= maxTime</code> và <code>next_time < min_time[v]</code>.' },
         { range: [23, 26], title: '[Thao tác 2] Cắt nhánh & Không có đường đi',
-          desc: 'Nếu <code>time >= min_time[u]</code> thì trạng thái vừa đắt hơn (hoặc bằng) vừa không nhanh hơn → bỏ qua ngay. Nếu <code>pq</code> cạn mà chưa tới đích thì trả về <code>-1</code>.' }
+          desc: 'Nếu <code>time >= min_time[u]</code> thì trạng thái có chi phí và thời gian đều không nhỏ hơn trạng thái đã mở rộng trước đó → bỏ qua ngay. Nếu <code>pq</code> cạn mà chưa tới đích thì trả về <code>-1</code>.' }
       ]
     }
   ];
@@ -4299,12 +4341,13 @@ add('a1-de','Ứng dụng 1','Ứng dụng 1 · Quân mã trên bàn cờ',C1,la
  lay('','.8fr .95fr 1.45fr',22,
   pn(nb('a')+'Mô hình hóa','<div style="font-size:33px">Mô hình hóa bài toán thành đồ thị với các đỉnh, cạnh, … phù hợp.</div>')+
   pn(nb('b')+'Thuật toán &amp; CTDL','<div style="font-size:28px;line-height:1.4">Với input N, startX, startY, endX, endY: <b>(1)</b> có đường đi hay không, <b>(2)</b> chuỗi tọa độ các ô trên đường đi. Nhiều cách cùng số bước ít nhất thì chỉ cần một cách.</div>')+
-  pn(nb('c')+'Điều chỉnh đề','<div style="font-size:28px;line-height:1.4"><b>(1)</b> Bàn cờ có sẵn quân trắng và đen; <b>(2)</b> mã là quân đen, đi vào ô trống hoặc ô có quân trắng; <b>(3)</b> đi vào ô có quân trắng thì ăn quân đó và được điểm: <b>tốt 1, tượng 3, mã 3, xe 5, hậu 9, vua 20</b>. Trong các cách đi có số bước ít nhất, tìm cách ăn được nhiều điểm nhất; nêu thuật toán và độ phức tạp thời gian. Input bổ sung: mảng B N×N, B[x,y] ∈ {−1, 0, 1, 3, 5, 9, 20}; giá trị không âm là điểm thu được, giá trị âm là ô đang có quân đen.</div>')).replace('position:absolute;inset:0;','')));
+  pn(nb('c')+'Điều chỉnh đề','<div style="font-size:28px;line-height:1.4"><b>(1)</b> Bàn cờ có sẵn quân trắng và đen; <b>(2)</b> mã là quân đen, đi vào ô trống hoặc ô có quân trắng; <b>(3)</b> đi vào ô có quân trắng thì ăn quân đó và được điểm: <b>tốt 1, tượng 3, mã 3, xe 5, hậu 9, vua 20</b>. Trong các cách đi có số bước ít nhất, tìm cách ăn được nhiều điểm nhất; nêu thuật toán và độ phức tạp thời gian. Input bổ sung: mảng B N×N, B[x,y] ∈ {−1, 0, 1, 3, 5, 9, 20}; −1: ô có quân đen (không được đi vào); 0: ô trống; số dương: điểm quân trắng. Không tính điểm ô xuất phát.</div>')).replace('position:absolute;inset:0;','')));
 add('a1-mh','Ứng dụng 1 · a, b','Mô hình hóa và chọn BFS',C1,lay('','800px 1fr',24,
  '<div style="display:grid;grid-template-rows:1fr 1fr;gap:20px;min-height:0">'+
  pn(nb('a')+'Đồ thị G = (V, E)','<div style="font-size:27px;line-height:1.4"><b>Đỉnh:</b> mỗi ô (x, y) · <b>Cạnh:</b> hai ô nối nhau nếu mã đi trực tiếp được · <b>Trọng số:</b> 1 · <b>Nguồn:</b> (startX, startY) · <b>Đích:</b> (endX, endY)<div class="mono" style="font-size:26px;margin:6px 0">dx = {-2,-2,-1,-1, 1, 1, 2, 2}<br>dy = {-1, 1,-2, 2,-2, 2,-1, 1}</div>|V| = N², mỗi đỉnh tối đa 8 đỉnh kề nên |E| = O(N²). Sinh đỉnh kề trực tiếp khi duyệt, không cần xây sẵn danh sách kề.</div>')+
  pn(nb('b')+'Chọn BFS','<div style="font-size:27px;line-height:1.4">Mọi cạnh trọng số 1 nên đường ít bước nhất cũng là đường ngắn nhất; lần đầu BFS gặp đích thì số bước là ít nhất.<br><span class="tag c" style="--c:'+C1+'">distTo[x][y]</span><span class="tag c" style="--c:'+C1+'">parent[x][y]</span><span class="tag c" style="--c:'+C1+'">Q (FIFO)</span></div>')+'</div>'+
  code(`Thủ tục TimDuongDi_BFS(N, start, target):
+    Nếu start == target thì Trả về [start]   // 0 bước
     Khởi tạo mảng distTo[:][:] = ∞
     Khởi tạo mảng parent[:][:] = -1
     Khởi tạo hàng đợi Q rỗng
@@ -4335,6 +4378,7 @@ add('a1-th','Ứng dụng 1 · c','Ba trường hợp khi xét ô kề v',C1,'<d
   ['2','v đã được phát hiện, cùng số bước<br><span class="mono">(newDist == distTo[v])</span>','Nếu <span class="mono">newScore > scoreTo[v]</span> thì cập nhật:<br><span class="mono">scoreTo[v] = newScore<br>parent[v] = u</span><br><b>Không đưa v vào hàng đợi lần nữa</b>','#F2B544'],
   ['3','v đã được phát hiện, đường mới dài hơn<br><span class="mono">(newDist > distTo[v])</span>','<b>Bỏ qua</b>, kể cả khi điểm cao hơn, vì số bước được ưu tiên trước','#D62828']].map(r=>'<tr><td style="text-align:center"><span class="nbd" style="--c:'+r[3]+';margin:auto;width:64px;height:64px;font-size:40px">'+r[0]+'</span></td><td>'+r[1]+'</td><td>'+r[2]+'</td></tr>').join('')+'</table>');
 add('a1-code2','Ứng dụng 1 · b → c','Từ BFS (b) đến BFS_MaxScore (c): phần cải tiến',C1,'<div style="position:absolute;inset:0;display:grid;grid-template-rows:auto 1fr;gap:12px"><div style="display:flex;gap:18px;font-size:23px;font-weight:700"><span class="tag" style="background:#FFE0DB;border-color:#D62828">Phần của BFS (b) bị thay đổi / bỏ</span><span class="tag" style="background:#FFF0B3;border-color:#E0A800">Phần mới thêm ở BFS_MaxScore (c)</span></div><div style="display:grid;grid-template-columns:.78fr 1.22fr;gap:16px;min-height:0">'+code(`Thủ tục TimDuongDi_BFS(N, start, target):
+    ¬Nếu start == target thì Trả về [start]   // (c) xử lý khi dequeue
     Khởi tạo mảng distTo[:][:] = ∞
     Khởi tạo mảng parent[:][:] = -1
     Khởi tạo hàng đợi Q rỗng
@@ -4382,7 +4426,7 @@ add('a1-code2','Ứng dụng 1 · b → c','Từ BFS (b) đến BFS_MaxScore (c)
 add('a1-lamro','Ứng dụng 1 · c','Hai điểm cần làm rõ',C1,lay('','1fr 1fr',24,
  pn(nb('1')+'Vì sao cập nhật điểm của v không cần enqueue lại?','<svg viewBox="0 0 560 190" style="width:100%;height:270px"><rect x="10" y="8" width="540" height="84" rx="14" fill="#EFEADF" stroke="#8A90A3" stroke-dasharray="8 6"/><text x="24" y="34" font-size="20" font-weight="700" fill="#4A5470">Lớp k − 1: xử lý trước</text><rect x="10" y="130" width="540" height="56" rx="14" fill="#DCEBFF" stroke="'+C1+'" stroke-width="3"/><text x="24" y="124" font-size="20" font-weight="700" fill="'+C1+'">Lớp k: xử lý sau</text><g stroke="#7E8499" stroke-width="3"><line x1="140" y1="72" x2="280" y2="158"/><line x1="280" y1="72" x2="280" y2="158"/><line x1="420" y1="72" x2="280" y2="158"/></g><g stroke="#14213D" stroke-width="3" fill="#C9C5BA"><circle cx="140" cy="62" r="20"/><circle cx="280" cy="62" r="20"/><circle cx="420" cy="62" r="20"/><circle cx="280" cy="158" r="22" fill="#F2B544"/></g><g font-size="18" font-weight="800" text-anchor="middle" dominant-baseline="central"><text x="140" y="63">u₁</text><text x="280" y="63">u₂</text><text x="420" y="63">u₃</text><text x="280" y="159">v</text></g></svg><div style="font-size:27px;line-height:1.4">BFS duyệt theo từng lớp. Giả sử dist[v] = k, mọi đỉnh đứng ngay trước v trên đường ngắn nhất đều thuộc lớp k − 1, và <b>đều được lấy ra khỏi hàng đợi trước v</b>.<br>⇒ Khi v được xử lý, <span class="eq">scoreTo[v]</span> đã tối ưu và không đổi nữa.<br>⇒ Không cần đưa v vào hàng đợi lần thứ hai.</div>')+
  pn(nb('2')+'Vì sao không cần lưu danh sách quân đã ăn?','<div style="font-size:35px;line-height:1.5;margin-top:10px">Trên một đường đi ngắn nhất, quân mã <b>không đi qua cùng một ô hai lần</b> (tạo chu trình thì không còn là đường ngắn nhất).</div><div class="hl" style="margin-top:26px;font-size:35px">Do đó mỗi quân trắng chỉ được tính điểm <b>tối đa một lần</b>, nên không cần lưu thêm trạng thái các quân cờ đã bị ăn.</div>')));
-add('a1-bigo','Ứng dụng 1 · e','Độ phức tạp',C1,lay('1fr auto','1fr 1fr',24,
+add('a1-bigo','Ứng dụng 1 · c','Độ phức tạp',C1,lay('1fr auto','1fr 1fr',24,
  '<div class="pn" style="--c:'+C1+'"><div class="ph">Thời gian</div><div class="pb" style="text-align:center"><div class="muted">O(V+E) =</div><div style="font-size:156px;font-weight:800;color:'+C1+'">O(N²)</div></div></div><div class="pn"><div class="ph">Bộ nhớ</div><div class="pb" style="text-align:center"><div class="muted">distTo, scoreTo, parent, hàng đợi</div><div style="font-size:156px;font-weight:800;color:'+C1+'">O(N²)</div></div></div>'+
  '<div class="hl" style="grid-column:1/3;font-size:34px">Bàn cờ có N² ô, mỗi ô có tối đa 8 nước đi hợp lệ, mỗi ô được đưa vào hàng đợi tối đa một lần. <b>Nhận xét:</b> bổ sung tiêu chí tối đa hóa điểm số không làm thay đổi độ phức tạp tiệm cận của BFS.</div>'));
 
@@ -4413,7 +4457,7 @@ add('a2-c8','Ứng dụng 2 · Câu 8a','Mô hình hóa nhiều nguồn',C2,lay(
  '<div style="display:grid;grid-template-rows:1fr 1fr auto;gap:18px;min-height:0"><div style="display:grid;grid-template-columns:1fr 1fr;gap:18px;grid-row:1/3">'+
  [['Đỉnh','Mỗi đảo'],['Cạnh','Mỗi chặng an toàn (hai chiều → vô hướng; một chiều → có hướng)'],['Trọng số','Thời gian trực thăng hoàn thành chặng'],['Tập nguồn S · Đích','S: M đảo lớn đã có quân · Đích: các đảo còn lại']].map(x=>pn(x[0],'<div style="font-size:36px;line-height:1.4">'+x[1]+'</div>')).join('')+'</div>'+
  '<div class="hl" style="font-size:36px">Gọi <b>d(s,v)</b> là thời gian ngắn nhất từ nguồn s đến v. Cần <div class="eq" style="font-size:57px;text-align:center;margin:6px 0">distTo[v] = min d(s,v), s ∈ S</div>tức xác định <b>đảo nguồn</b> và <b>tuyến nhanh nhất</b> cho mỗi đảo.</div></div>'+
- '<div class="pn" style="padding:12px">'+isl(false)+'<div style="display:flex;gap:24px;justify-content:center;font-size:29px;padding:6px"><span><b style="color:#2A9D8F">●</b> Đảo đã có quân</span><span><b style="color:#8A90A3">●</b> Đảo cần chuyển quân</span></div></div>'));
+ '<div class="pn" style="padding:12px">'+isl(false)+'<div style="display:flex;gap:24px;justify-content:center;font-size:29px;padding:6px"><span><b style="color:#D62828">⚑</b> Đảo có cờ đỏ = Đảo đã có quân</span><span>Đảo không cờ = Đảo cần chuyển quân</span></div></div>'));
 add('a2-chon','Ứng dụng 2 · Câu 8a','Chọn thuật toán: Dijkstra',C2,'<div class="hl" style="font-size:42px;margin-bottom:22px">Trọng số không âm nên <b>Dijkstra</b> phù hợp. Hai cách làm:</div>'+lay('','1fr 1fr',26,
  '<div class="pn" style="opacity:.92"><div class="ph" style="--c:#8A90A3">'+nb('1').replace('var(--c)','#8A90A3')+'Chạy Dijkstra M lần</div><div class="pb"><div style="font-size:34px">Với mỗi đảo nguồn, chạy Dijkstra tới mọi đảo rồi lấy min của M kết quả:<div class="mono" style="margin:10px 0;font-size:31px">dist[v] = min(d(s₁,v), …, d(s_M,v))</div></div><div class="muted" style="margin-top:16px">Thời gian</div><div class="bigO" style="font-size:57px;color:#4A5470">O(M(V+E) log V)</div><div style="font-size:32px;margin-top:10px">Đúng nhưng tính lặp lại nhiều.</div></div></div>'+
  '<div class="pn" style="border:4px solid '+C2+';box-shadow:0 10px 30px rgba(63,163,77,.25)"><div class="ph">'+nb('2')+'Dijkstra đa nguồn <span class="chip" style="--c:'+C2+';margin-left:auto;font-size:26px">✓ được chọn</span></div><div class="pb"><div style="font-size:34px">Chạy <b>một lần</b>, đưa tất cả nguồn vào hàng đợi với khoảng cách 0:<div class="mono" style="margin:10px 0;font-size:31px">dist[v] = 0 nếu v ∈ S, +∞ nếu v ∉ S</div></div><div class="muted" style="margin-top:16px">Thời gian</div><div class="bigO" style="font-size:57px;color:'+C2+'">O((V+E) log V)</div><div style="font-size:32px;margin-top:10px">Đúng và hiệu quả hơn.</div></div></div>').replace('position:absolute;inset:0;','position:relative;height:610px;'));
@@ -4589,13 +4633,13 @@ Object.assign(byId('roadmap'),{title:'Mục lục',
   const stop=(x,y,id,inner,r,c)=>{stops.push({x,y});h+='<g class="v4-stop" data-go="'+id+'" tabindex="0" role="button"><circle class="v4-halo" cx="'+x+'" cy="'+y+'" r="'+(r+20)+'" fill="'+c+'"/>'+inner+'</g>';};
   const big=(x,y,id,num,label,c,w)=>stop(x,y,id,'<rect x="'+x+'" y="'+(y-48)+'" width="'+w+'" height="96" rx="48" fill="'+c+'" stroke="#fff" stroke-width="5"/><circle class="v4-dot" cx="'+x+'" cy="'+y+'" r="62" fill="#FFFDF8" stroke="'+c+'" stroke-width="7"/>'+T(x,y+2,num,52,800,c)+T(x+78,y+2,label,36,800,'#fff','start'),66,c);
   stop(90,Y1,'title','<circle class="v4-dot" cx="90" cy="'+Y1+'" r="34" fill="#14213D" stroke="#fff" stroke-width="6"/><path d="M80,'+(Y1-15)+' L106,'+Y1+' L80,'+(Y1+15)+' Z" fill="#fff"/>'+T(90,Y1+66,'Xuất phát',30),40,'#14213D');
-  big(430,Y1,'problem','01','Mở đầu','#1F7F74',300);
-  big(1010,Y1,'dfs-principle','02','Các thuật toán','#2F5BB5',400);
+  big(430,Y1,'sec-1','01','Mở đầu','#1F7F74',300);
+  big(1010,Y1,'sec-2','02','Các thuật toán','#2F5BB5',400);
   h+=T(1218,Y1+74,'tìm đường đi ngắn nhất',30,700,'#2F5BB5');
   const ids={dfs:'dfs-principle',bfs:'bfs-principle',dijkstra:'dijkstra-principle',bellman:'bellman-principle',topodp:'topodp-principle',astar:'astar-principle'};
   SP.ALGO_ORDER.forEach((k,i)=>{const x=1500-i*218,a=A[k];
     stop(x,Y2,ids[k],'<circle class="v4-dot" cx="'+x+'" cy="'+Y2+'" r="38" fill="'+a.color+'" stroke="#fff" stroke-width="7"/>'+T(x,Y2+2,i+1,34,800,'#fff')+T(x,Y2+70,a.name,35,800,a.color),46,a.color);});
-  big(330,Y3,'a1-de','03','Ứng dụng','#B8401F',310);
+  big(330,Y3,'sec-3','03','Ứng dụng','#B8401F',310);
   [['a1-de','Ứng dụng 1','Quân mã','♞'],['a2-de','Ứng dụng 2','Đảo quân đội','⚑'],['lc-problem','Ứng dụng 3','LeetCode 1928','✈']].forEach((u,i)=>{const x=810+i*290;
     stop(x,Y3,u[0],'<circle class="v4-dot" cx="'+x+'" cy="'+Y3+'" r="40" fill="#FFFDF8" stroke="#E4572E" stroke-width="7"/>'+T(x,Y3+2,u[3],40,700,'#B8401F')+T(x,Y3+72,u[1],34,800)+T(x,Y3+112,u[2],27,600,'#4A5470'),48,'#E4572E');});
   stop(1690,Y3,'conclusion','<circle class="v4-dot" cx="1690" cy="'+Y3+'" r="46" fill="#14213D" stroke="#F2B544" stroke-width="7"/><path d="M1676,'+(Y3+22)+' V'+(Y3-22)+'" stroke="#fff" stroke-width="5"/><path d="M1678,'+(Y3-22)+' h32 l-9,11 l9,11 h-32 z" fill="#F2B544"/>'+T(1690,Y3+82,'Đích',36),52,'#F2B544');
@@ -4708,14 +4752,15 @@ SP.slides.forEach((s,i)=>{s.index=i;});
   /* ---------- Slide cuối ---------- */
   {
     const qa = byId('qa');
-    qa.notes = (qa.notes || '').replace(/bảng tổng kết \(slide \d+\)/, 'bảng tổng kết (slide ' + (idxOf('summary') + 1) + ')')
+    byId('a1-mh').notes = (byId('a1-mh').notes || '') + 'Trường hợp biên: nếu start == target thì đáp án là 0 bước, đường đi chỉ gồm start. Mã giả BFS (b) đã kiểm tra start == target trước vòng lặp; BFS_MaxScore (c) xử lý khi dequeue. Ô xuất phát không được cộng điểm.';
+    byId('a2-code').notes = (byId('a2-code').notes || '') + 'Chuẩn bị trả lời: (1) đảo không tới được từ nguồn nào có distTo = INF và source = -1, nên không gọi TruyVet mà báo không có tuyến đường; (2) nếu nhiều nguồn cùng thời gian nhỏ nhất thì thuật toán giữ một nguồn tối ưu (tùy thứ tự xử lý); muốn liệt kê mọi nguồn tối ưu phải lưu thêm danh sách khi bằng nhau.';
+    const qa0 = qa.notes || ''; Object.defineProperty(qa, 'notes', { configurable: true, get() { return qa0.replace(/bảng tổng kết \(slide \d+\)/, 'bảng tổng kết (slide ' + (idxOf('summary') + 1) + ')')
       .replace(/mê cung \(slide \d+ đến \d+\)/, 'mê cung (slide ' + (idxOf('maze-intro') + 1) + ' đến ' + (idxOf('maze-result') + 1) + ')')
-      .replace(/LeetCode \(slide \d+ đến \d+\)/, 'LeetCode (slide ' + (idxOf('lc-problem') + 1) + ' đến ' + (idxOf('lc-demo') + 1) + ')');
+      .replace(/LeetCode \(slide \d+ đến \d+\)/, 'LeetCode (slide ' + (idxOf('lc-problem') + 1) + ' đến ' + (idxOf('lc-bigo') + 1) + ')'); } });
     qa.render = (body) => {
       body.innerHTML = '<div class="dk" style="--ac:#2A9D8F">' + rings(1500, 760) +
         '<div class="up" style="left:110px;top:92px"><span class="chipd">Cấu trúc dữ liệu và giải thuật</span></div>' +
         '<div class="up" style="left:110px;top:240px;width:1700px;animation-delay:.1s"><h1 class="dt" style="font-size:112px">Cảm ơn thầy/cô và các bạn<br><em style="font-size:150px;line-height:1.15">Hỏi &amp; đáp</em></h1></div>' +
-        '<div class="up dsub" style="left:110px;top:690px;font-size:30px;animation-delay:.3s">[TÊN NHÓM] · [DANH SÁCH THÀNH VIÊN] · [GIẢNG VIÊN]</div>' +
         '<div class="up" style="left:110px;top:900px;animation-delay:.45s">' + track(0, true).replace(/<button/g, '<span').replace(/<\/button>/g, '</span>') + '</div>' +
         '<div class="up" style="left:1240px;top:560px;width:560px;height:370px;opacity:.95;animation-delay:.35s">' + net(false) + '</div></div>';
     };
@@ -4730,7 +4775,7 @@ SP.slides.forEach((s,i)=>{s.index=i;});
         ['problem', '1', 'Định nghĩa và các dạng bài toán', 'Một nguồn – một đích, một nguồn – mọi đích, mọi cặp…', T.teal],
         ['features', '2', 'Bốn câu hỏi về đồ thị', 'Có hướng? Trọng số âm? Có chu trình? Thưa hay dày?', T.teal],
         ['popular', '3', 'Các thuật toán phổ biến', 'Bức tranh chung và 6 thuật toán sẽ học', T.teal],
-        ['common', '4', 'Điểm chung của cả 6 thuật toán', 'Cùng một khung: chọn đỉnh → xét đỉnh kề → TruyVet', T.teal]
+        ['common', '4', 'Điểm chung của cả 6 thuật toán', 'Cùng một khung: khởi tạo → duyệt đỉnh hoặc cạnh → TruyVet', T.teal]
       ],
       notes: 'Phần I: Mở đầu. Định nghĩa bài toán và các dạng, bốn câu hỏi để phân loại đồ thị, các thuật toán phổ biến và điểm chung của cả 6 thuật toán.' },
     { id: 'sec-2', before: 'dfs-principle', k: 1, ac: '#4C7BEA', desc: 'Sáu thuật toán lần lượt, mỗi thuật toán đi theo cùng một nhịp, rồi so sánh trên mê cung.',
@@ -4804,7 +4849,7 @@ SP.slides.forEach((s,i)=>{s.index=i;});
   function partOf(i) { return i >= idx('conclusion') ? 4 : i >= idx('a1-de') ? 3 : i >= idx('dfs-principle') ? 2 : 1; }
   function partBar(i) {
     const p = partOf(i);
-    return '<nav class="parts">' + [['I', 'Mở đầu', 'problem'], ['II', 'Các thuật toán', 'dfs-principle'], ['III', 'Ứng dụng', 'a1-de']]
+    return '<nav class="parts">' + [['I', 'Mở đầu', 'sec-1'], ['II', 'Các thuật toán', 'sec-2'], ['III', 'Ứng dụng', 'sec-3']]
       .map((x, k) => '<button type="button" data-go="' + x[2] + '" class="' + (p === k + 1 ? 'cur' : p > k + 1 ? 'done' : '') + '">' + x[0] + ' · ' + x[1] + '</button>').join('<span class="arr">➜</span>') + '</nav>';
   }
   function trail(items) {
@@ -4903,7 +4948,8 @@ SP.slides.forEach((s,i)=>{s.index=i;});
         .map((r) => '<tr><td><b>' + r[0] + '</b></td><td>' + r[1] + '</td></tr>').join('') + '</table>' +
       '<h2 style="font-size:22px">Quy ước độ phức tạp</h2><ul style="margin:0;padding-left:22px;line-height:1.5">' +
       '<li>Đồ thị lưu bằng <b>danh sách kề</b> → bộ nhớ O(V+E), không tính vào độ phức tạp không gian (bộ nhớ phụ).</li>' +
-      '<li><b>Thời gian:</b> mỗi đỉnh xử lý một lần O(V); duyệt toàn bộ danh sách kề O(E); khởi tạo mảng (visited, distTo, parent, marked…) O(V).</li>' +
+      '<li>Đồ thị xét là <b>đồ thị đơn</b> (E ≤ V², nên log E = O(log V)); đồ thị vô hướng có mỗi cạnh nằm 2 lần trong danh sách kề (hệ số 2 bỏ qua trong O). Khi rút gọn O(V + VE) = O(VE) ta quy ước E ≥ 1.</li>' +
+      '<li><b>Thời gian:</b> nếu mỗi đỉnh xử lý một lần thì O(V); mỗi lượt duyệt toàn bộ danh sách kề O(E); khởi tạo mảng (visited, distTo, parent, marked…) O(V).</li>' +
       '<li>Thao tác trên cấu trúc dữ liệu tính theo chi phí của nó: stack, queue O(1); Binary Heap O(log V).</li>' +
       '<li><b>Không gian</b> = bộ nhớ phụ: các mảng (visited, distTo, parent…) và cấu trúc hỗ trợ (Stack, Queue, Heap…).</li></ul>');
   }
@@ -4952,7 +4998,7 @@ SP.slides.forEach((s,i)=>{s.index=i;});
   function drawTimer() {
     const ms = acc + (running ? Date.now() - t0 : 0), m = Math.floor(ms / 60000), s = Math.floor(ms / 1000) % 60;
     timerEl.textContent = String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
-    timerEl.className = m >= 25 ? 'over' : m >= 20 ? 'warn' : '';
+    timerEl.className = m >= 40 ? 'over' : m >= 35 ? 'warn' : '';
   }
   function toggleTimer() {
     if (timerEl) { timerEl.remove(); timerEl = null; clearInterval(tick); return; }
